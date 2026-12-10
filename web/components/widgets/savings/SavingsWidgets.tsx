@@ -93,6 +93,13 @@ function SavingsTiles({ tiles, ...ctx }: Ctx & { tiles: readonly string[] }) {
         value={t.benchmarkRate !== null ? `₹${t.benchmarkRate.toFixed(2)}` : '—'} unit="/ kWh" foot={t.estimatedDays + t.impliedDays ? `ToD weighted · ${t.estimatedDays + t.impliedDays} day${t.estimatedDays + t.impliedDays === 1 ? "" : "s"} ≈` : "ToD weighted baseline"} />;
       case 'savings': return <StatTile key={k} series="iex" label={view === 'projected' ? 'Projected savings' : 'Net savings'} icon="rupee" date={range}
         value={rupees(t.savings)} foot={t.best ? `Best day ${formatDayMonth(t.best.trade_date)}` : '—'} />;
+      case 'delivered': {
+        const L = t.losses;
+        const lost = L.ctuKwh + L.stuKwh + L.distKwh;
+        return <StatTile key={k} series="battery" label="Delivered" icon="factory" date="At the plant"
+          value={L.days ? inr(L.clearedKwh - lost) : '—'} unit="kWh"
+          foot={L.days && L.clearedKwh ? `${pct(lost / L.clearedKwh, 1)} lost on the way` : 'No loss rates recorded'} />;
+      }
       case 'percent_below': return <StatTile key={k} series="solar" label="Below benchmark" icon="arrow-up" date={range}
         value={t.percentBelow !== null ? pct(t.percentBelow) : '—'} foot="Savings ÷ grid cost" />;
       default: return null;
@@ -169,9 +176,9 @@ function SavingsCharges({ title, ...ctx }: Ctx & { title?: string }) {
     { key: 'dist', name: 'DISCOM network (distribution)', kwh: L.distKwh, pct: L.distPct },
   ];
   return (
+    <div className="ecv-sv-pair">
     <Card title={head} sub={`${rupees(t.iexCost)} landed cost for ${inr(t.volumeKwh)} kWh bought · ${formatRange(period.from, period.to)}`}>
       <section className="ecv-costs" aria-label="What was paid">
-        <h4 className="ecv-costs__head"><span className="ecv-costs__kind ecv-costs__kind--paid">Paid · ₹</span>What the landed cost is made of</h4>
         <div className="ecv-costs__rows">
           <CostRow series="iex" name="Exchange energy" value={t.energy} whole={whole}
             note={t.energyDerivedDays > 0
@@ -188,9 +195,10 @@ function SavingsCharges({ title, ...ctx }: Ctx & { title?: string }) {
             ? <p className="ecv-costs__note ecv-costs__note--warn">{rupees(Math.abs(t.unaccounted))} of the landed cost {t.unaccounted > 0 ? 'isn’t itemised in the daily statements' : 'is itemised twice in the daily statements'} (energy + charges {t.unaccounted > 0 ? 'fall short of' : 'exceed'} the landed cost).</p> : null}
         </div>
       </section>
+    </Card>
 
+    <Card title="Energy lost on the way" sub="Paid for at the exchange, never delivered">
       <section className="ecv-costs ecv-costs--loss" aria-label="What was lost">
-        <h4 className="ecv-costs__head"><span className="ecv-costs__kind ecv-costs__kind--loss">Lost · kWh</span>Energy lost on the way to the plant</h4>
         {L.days === 0 ? (
           <p className="ecv-costs__note">The daily statements for this period don’t record loss rates.</p>
         ) : (
@@ -219,6 +227,7 @@ function SavingsCharges({ title, ...ctx }: Ctx & { title?: string }) {
         )}
       </section>
     </Card>
+    </div>
   );
 }
 

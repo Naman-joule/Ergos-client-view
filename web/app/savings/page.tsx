@@ -131,9 +131,6 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         <Notice>No statements for {sel.plant.name} in {tradeMonth}, so {bm.partial ? `nothing for the ${bill} bill yet` : `the ${bill} bill has no IEX savings`}. Its latest statement is for {formatDate(latest)}.
           {latestHref ? <> <a className="ecv-link" href={latestHref}>Show the {monthLabel(latestBill!)} bill</a></> : null}</Notice>
       ) : null}
-      {data.rows.length && bm.partial ? (
-        <p className="ecv-clientnote">{tradeMonth} isn’t over yet: this shows trades up to {formatDayMonth(bm.trade.to)}, and the bill grows as each day’s statement is final.</p>
-      ) : null}
       {internal && !data.repriced && data.rows.length ? (
         <Notice>This database has no app_tod_schedule, so grid costs are ergOS’s own, at the trade month’s tariff, not re-priced at the bill month’s.</Notice>
       ) : null}
@@ -156,6 +153,10 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         clientHref={(c) => href('/savings', { client: c.client_id, ...keep })}
         plantHref={(p) => href('/savings', { client: sel.client.client_id, plant: p.plant_id, ...keep })}
         controls={controls} below={below} sticky={controls} />
+      {data && data.rows.length && bm.partial ? (
+        <div className="ecv-banner ecv-banner--warn" role="status"><Icon name="clock" size={18} />
+          <span>{tradeMonth} isn’t over yet: this shows trades up to <b>{formatDayMonth(bm.trade.to)}</b>, and the bill grows as each day’s statement is final.</span></div>
+      ) : null}
       {data ? (widgets.length ? (
         <WidgetGrid palette={loaded.spec.theme.palette}>
           {widgets.map((w) => (

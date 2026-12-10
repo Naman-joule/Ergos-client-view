@@ -5,7 +5,7 @@ import { z } from 'zod';
 export const PALETTES = ['harmony', 'volt', 'verdant', 'aurora'] as const;
 export const SPANS = ['full', 'wide', 'narrow', 'half', 'third'] as const;
 export const TODAY_TILES = ['grid', 'iex', 'solar', 'peak', 'demand', 'iex_price'] as const;
-export const SAVINGS_TILES = ['volume', 'landed', 'benchmark', 'savings', 'percent_below'] as const;
+export const SAVINGS_TILES = ['volume', 'landed', 'benchmark', 'savings', 'percent_below', 'delivered'] as const;
 
 const base = {
   span: z.enum(SPANS).default('full'),

@@ -14,7 +14,7 @@ export const DEFAULT_SPEC: DashboardSpec = {
     savings: {
       widgets: [
         { type: 'savings.folder', span: 'wide' },
-        { type: 'savings.tiles', span: 'narrow', tiles: ['volume', 'landed', 'benchmark'] },
+        { type: 'savings.tiles', span: 'narrow', tiles: ['volume', 'landed', 'benchmark', 'delivered'] },
         { type: 'savings.daily', span: 'full' },
         { type: 'savings.charges', span: 'full' },
         { type: 'savings.tod', span: 'full' },

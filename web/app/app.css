@@ -1,14 +1,20 @@
 /* ergOS client view: layout only. Colours, fonts, radii and spacing come from Harmony tokens. */
 
 /* ---------------------------------------------------------------- frame */
+/* Harmony pads both the stage (body) and the screen by --space-6, which stacked to 48px above the header.
+   The app keeps one layer: the screen's, with a shorter top so the header sits close to the top edge. */
+body.eg-stage:has(> .ecv-screen) {
+  padding: 0;
+}
 .ecv-screen {
   min-height: 100vh;
   align-items: flex-start;
+  padding: var(--space-4) var(--space-6) var(--space-6);
 }
 .ecv-screen > .eg-side {
   position: sticky;
-  top: var(--space-6);
-  height: calc(100dvh - 2 * var(--space-6));
+  top: var(--space-4);
+  height: calc(100dvh - var(--space-4) - var(--space-6));
   z-index: var(--z-nav);
 }
 .ecv-nav-soon {
@@ -2144,6 +2150,8 @@ body {
 .ecv-topbar {
   flex-wrap: nowrap;
   min-block-size: 44px;
+  /* the title row sits a third closer to the bar below it than the sections do to each other */
+  margin-bottom: calc(-1 * var(--main-gap, var(--space-6)) / 3);
 }
 .ecv-topbar .eg-topbar__end {
   flex-wrap: nowrap;
@@ -2216,6 +2224,12 @@ body {
   grid-template-rows: 1fr;
   margin-block: 0;
 }
+/* The main column is a grid: a negative margin can't shrink a row below 0, so an empty slot and the zero-height
+   sticky track would each still cost a full row gap (the empty slot even stretched to fill its margins).
+   Collapse the slot to nothing and pull the next block up by one gap instead. */
+.ecv-slot:not(.is-open) { margin-block: 0; align-self: start; }
+.ecv-slot:not(.is-open) + *,
+.ecv-stick + * { margin-top: calc(-1 * var(--main-gap, var(--space-6))); }
 .ecv-slot > * {
   overflow: hidden;
   min-height: 0;
@@ -3320,7 +3334,6 @@ body {
   grid-template-columns: minmax(0, 7fr) minmax(300px, 5fr);
   gap: var(--space-6);
   align-items: stretch;
-  margin-bottom: var(--space-6);
 }
 @media (max-width: 980px) {
   .ecv-settle-row { grid-template-columns: minmax(0, 1fr); }
@@ -3460,9 +3473,6 @@ body {
 }
 
 /* Savings · Realised: how the savings add up (Settlement.tsx) */
-.ecv-sv-card {
-  margin-bottom: var(--space-6);
-}
 .ecv-formula {
   padding: 16px 20px;
   border-radius: var(--radius-md);
@@ -3556,3 +3566,90 @@ body {
 .ecv-formula__line { margin-top: 2px; }
 .ecv-sum__item--strong { border-color: var(--line-strong, var(--line)); background: var(--surface-2); }
 .ecv-sum + .ecv-sum { margin-top: 0; }
+
+/* ---------------------------------------------------------------- savings redesign (canvas "Savings page redesign") */
+/* Realised folder: overline + amount on the left, % chip on the right; then the paid-vs-final track */
+.ecv-settle-hero__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ecv-settle-hero__row .ecv-big { margin-top: 8px; }
+.ecv-settle-row .eg-folder .ecv-months { margin-bottom: 28px; }
+/* where the final grid cost went: solar | IEX | saved */
+.ecv-split { display: grid; gap: 10px; margin-top: var(--space-4); }
+.ecv-split__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.ecv-split__bar {
+  display: flex;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.ecv-split__seg {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* the app's source colours: solar green, IEX purple (see "Joulewise source colours") */
+.ecv-split__seg--solar { background: var(--series-iex); color: var(--on-accent); }
+.ecv-split__seg--iex { background: var(--series-gov); color: var(--on-accent); }
+.ecv-split__seg--saved {
+  flex: 1 1 auto;
+  background: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--ink) 14%, transparent) 0 8px, color-mix(in srgb, var(--ink) 4%, transparent) 8px 16px);
+  color: var(--ink);
+}
+.ecv-key { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.ecv-key--solar { background: var(--series-iex); }
+.ecv-key--iex { background: var(--series-gov); }
+/* table headings with a legend beside them */
+.ecv-sv-sub--icon { display: flex; align-items: center; gap: 10px; }
+.ecv-sv-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.ecv-sv-ico[data-series="iex"] { color: var(--series-gov); }
+.ecv-sv-ico[data-series="solar"] { color: var(--series-iex); }
+/* Projected: landed cost and energy lost as two cards side by side */
+.ecv-sv-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--space-5, 24px);
+  align-items: start;
+}
+@media (max-width: 520px) { .ecv-sv-pair { grid-template-columns: minmax(0, 1fr); } }
+/* "isn't over yet" */
+.ecv-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink);
+}
+.ecv-banner > svg, .ecv-banner > span:first-child { flex: none; }
+.ecv-banner--warn { background: var(--warning-soft); }
+.ecv-banner--warn > :first-child { color: var(--warning); }
