@@ -15,7 +15,7 @@ export function StatTile({ series, label, icon, date, value, unit, spark, foot, 
       </div>
       <div className="eg-stat__date">{date}</div>
       <div className="eg-stat__value">{value}{unit ? <span className="eg-stat__unit">{unit}</span> : null}</div>
-      {spark && spark.length >= 2 ? <Sparkline className="eg-stat__spark" values={spark} series={series} label={`${label}, last ${spark.length} days`} /> : null}
+      {spark && spark.length >= 2 ? <Sparkline className="eg-stat__spark" values={spark} series={series} label={`${label}, last ${spark.length} days`} height={26} /> : null}
       {foot || footChip ? <div className="eg-stat__foot"><span>{foot}</span>{footChip}</div> : null}
     </div>
   );

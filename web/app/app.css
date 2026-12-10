@@ -2425,7 +2425,8 @@ body {
    Zero-height sticky track (its grid gap is cancelled), so it never moves content; the bar inside slides down
    once the full plant/time bar has scrolled away.                                                              */
 .ecv-screen > .eg-main {
-  --main-gap: var(--space-6);
+  --main-gap: var(--space-4);
+  gap: var(--main-gap);
 }
 .ecv-stick {
   position: sticky;
@@ -3653,3 +3654,78 @@ body {
 .ecv-banner > svg, .ecv-banner > span:first-child { flex: none; }
 .ecv-banner--warn { background: var(--warning-soft); }
 .ecv-banner--warn > :first-child { color: var(--warning); }
+
+/* ---------------------------------------------------------------- compact pass
+   Tighter cards, smaller KPI tiles and a one-line chart readout, so more of each page fits on screen. */
+.ecv-card {
+  padding: var(--space-4) var(--space-5);
+  gap: var(--space-3);
+}
+.ecv-card .eg-card__title { font-size: 17px; line-height: 22px; }
+.ecv-card .eg-card__sub { margin-top: 1px; font-size: 12.5px; line-height: 18px; }
+.ecv-sv-card, .ecv-settle-row .eg-stat { padding: var(--space-4) var(--space-5); }
+.eg-stat { padding: 14px 16px; }
+.eg-stat__value { margin-top: 6px; font-size: 26px; line-height: 30px; }
+.ecv-tiles { gap: var(--space-3); }
+
+/* KPI cards in a row */
+.ecv-tiles--row .eg-stat {
+  padding: 10px 12px;
+  gap: 0;
+}
+.ecv-tiles--row .eg-stat__icon { width: 22px; height: 22px; }
+.ecv-tiles--row .eg-stat__icon svg { width: 12px; height: 12px; }
+.ecv-tiles--row .eg-stat__value {
+  margin-top: 2px;
+  font-size: 20px;
+  line-height: 24px;
+}
+.ecv-tiles--row .eg-stat__unit { font-size: 11px; }
+.ecv-tiles--row .eg-stat__spark { height: 26px; margin: 2px -2px 0; }
+.ecv-tiles--row .eg-stat__foot { margin-top: 2px; }
+.ecv-tiles--row .eg-stat__foot > span:first-child {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ecv-tiles--row .eg-stat__foot .eg-chip { height: 18px; padding: 0 6px; font-size: 10.5px; }
+
+/* chart readout: one row: "Thu 10 Dec · 23:15  ▪ Total demand 71 kW  ▪ Power exchange 902 kW · 831 kW above demand …" */
+.ecv-card .eg-readout { align-items: center; }
+.ecv-card .eg-readout__when {
+  flex: 0 0 auto;
+  max-width: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 14px;
+}
+.ecv-card .eg-readout__when b { font-size: 13.5px; white-space: nowrap; }
+.ecv-card .eg-readout__when span { font-size: 11px; white-space: nowrap; }
+.ecv-card .eg-readout__items {
+  flex: 1 1 320px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 22px;
+  padding: 7px 14px;
+}
+.ecv-card .eg-readout__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ecv-card .eg-readout__value { font-size: 13.5px; }
+.ecv-card .eg-readout__note { font-size: 11px; }
+.ecv-card .eg-readout__note::before { content: "· "; }
+/* narrower screens: the time on its own line, so the values still fit on one row beneath it */
+@media (max-width: 1179px) {
+  .ecv-card .eg-readout__when { flex-basis: 100%; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 14px; }
+  .ecv-card .eg-readout__items { padding: 6px 14px; }
+}
+@media (max-width: 599px) {
+  .ecv-card { padding: var(--space-3) var(--space-4); }
+}
+.eg-stat__spark { height: 26px; margin: 4px -2px 2px; }

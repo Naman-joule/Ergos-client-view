@@ -49,7 +49,7 @@ export function SupplyChart({ demand, solarUsed, bank, iex, iexUsed, grid, surpl
     const series: AreaSeries[] = sources.filter((s) => on[s]).map((s) => ({ key: META[s].key, label: META[s].label, values: upTo(values[s]) }));
     E.areaChart(host, {
       stacked: true, series, line: { label: 'Demand', values: demand }, now, cursorMax: now,
-      height: 340, unit: 'kW', slots: true,
+      height: 280, unit: 'kW', slots: true,
       label: `Energy supply by source on ${dayLabel}, 15-minute blocks. The full IEX purchase is shown; where it exceeds demand it rises above the demand line, as does surplus solar. Use arrow keys to move between blocks.`,
       onHover: setRow,
     });
