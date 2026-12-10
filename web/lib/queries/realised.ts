@@ -75,16 +75,14 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
       WHERE coalesce(t.cleared, 0) > 0`, [plantId, from, to]);
 
   // FPPCA % source, in app_bill_tariff's order (migration 008): the plant's own row for the month > a non-zero
-  // master FPPCA for its DISCOM and category > the plant's own row from up to 3 months earlier > 0
+  // master FPPCA for its DISCOM and category > the plant's own row from up to 3 months earlier > 0.
+  // The app role can't read master_grid_discom_tariff (only app_bill_tariff, SECURITY DEFINER, can), so a non-zero
+  // FPPCA that is neither the plant's own row for the month nor its carried earlier row is the master's.
   const [ty, tm] = tariffMonth.split('-').map(Number) as [number, number];
-  const [f] = await q<{ own: number | null; master: number | null; earlier: number | null; earlier_ym: string | null; name: string | null; discom: string | null }>(
+  const [f] = await q<{ own: number | null; earlier: number | null; earlier_ym: string | null; name: string | null; discom: string | null }>(
     `WITH p AS (SELECT state, discom, category_code FROM plant WHERE plant_id = $1)
      SELECT (SELECT s.fppca_charge::float8 FROM state_grid_discom_tariff s
               WHERE s.plant_id = $1 AND s.year = $2 AND s.month = $3 AND s.fppca_charge IS NOT NULL LIMIT 1) AS own,
-            (SELECT m.fppca_charge_inr_per_kwh::float8 FROM master_grid_discom_tariff m, p
-              WHERE m.state = p.state AND m.discom = p.discom AND m.category_code IS NOT DISTINCT FROM p.category_code
-                AND m.year = $2 AND m.month = $3 AND m.superseded_at IS NULL AND coalesce(m.fppca_charge_inr_per_kwh, 0) <> 0
-              LIMIT 1) AS master,
             e.fppca_charge::float8 AS earlier, e.ym AS earlier_ym,
             (SELECT nullif(trim(concat_ws(' ', p.discom, p.category_code)), '') FROM p) AS name,
             (SELECT p.discom FROM p) AS discom
@@ -100,7 +98,7 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
   const override = fppaOverride(f?.discom ?? null, tariffMonth);
   const fppa: RealisedInputs['fppa'] = override != null ? { pct: override, source: 'override', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: fppaPct }
     : f?.own != null ? { pct: fppaPct, source: 'plant', from: tariffMonth, tariffName: f.name, tariffPct: null }
-    : f?.master != null ? { pct: fppaPct, source: 'master', from: tariffMonth, tariffName: f.name, tariffPct: null }
+    : fppaPct !== 0 && (f?.earlier == null || Math.abs(f.earlier - fppaPct) > 1e-9) ? { pct: fppaPct, source: 'master', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: null }
     : f?.earlier != null ? { pct: fppaPct, source: 'plant-earlier', from: f.earlier_ym, tariffName: f.name, tariffPct: null }
     : { pct: fppaPct, source: 'none', from: null, tariffName: f?.name ?? null, tariffPct: null };
 
