@@ -37,16 +37,25 @@ function pool(): pg.Pool {
 
 async function inTransaction<T>(begin: string, userId: number | null, fn: (q: Query) => Promise<T>): Promise<T> {
   const client = await pool().connect();
-  const q: Query = async (text, params) => (await client.query(text, params as unknown[])).rows;
+  // One connection runs one statement at a time. Pages call q() from Promise.all, so chain every
+  // statement here instead of handing pg overlapping client.query() calls (deprecated in pg 8,
+  // removed in pg 9). COMMIT and ROLLBACK join the same chain, so they wait for queries in flight.
+  let tail: Promise<unknown> = Promise.resolve();
+  const run = (text: string, params?: unknown[]) => {
+    const next = tail.then(() => client.query(text, params));
+    tail = next.catch(() => {});
+    return next;
+  };
+  const q: Query = async <T>(text: string, params?: unknown[]) => (await run(text, params)).rows as T[];
   try {
-    await client.query(begin);
+    await run(begin);
     // Transaction-local (third arg true): safe on the Supabase transaction pooler (port 6543).
-    await client.query("SELECT set_config('app.user_id', $1, true)", [userId === null ? '' : String(userId)]);
+    await run("SELECT set_config('app.user_id', $1, true)", [userId === null ? '' : String(userId)]);
     const out = await fn(q);
-    await client.query('COMMIT');
+    await run('COMMIT');
     return out;
   } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
+    await run('ROLLBACK').catch(() => {});
     throw e;
   } finally {
     client.release();

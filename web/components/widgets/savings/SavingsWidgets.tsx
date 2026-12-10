@@ -5,6 +5,7 @@ import { REPORT_KINDS, locateReport, parseDatedName, type ReportKind } from '@/l
 import type { PlantRow } from '@/lib/queries/scope';
 import { compact, inr, pct, rate as fmtRate, rupeeParts, rupees } from '@/lib/format';
 import { formatDate, formatDayMonth, formatRange, formatWeekday } from '@/lib/time';
+import { monthLabel, monthName, type SavingsView } from '@/lib/bill-month';
 import type { SeriesKey } from '@/lib/ui/ergos';
 import { Folder, Sheet } from '../../ui/Folder';
 import { Chip } from '../../ui/Chip';
@@ -16,19 +17,32 @@ import { StatTile } from '../../ui/StatTile';
 import { SavingsChart } from '../../charts/SavingsChart';
 import { Heatmap } from '../../charts/Heatmap';
 
-interface Ctx { data: SavingsData; plant: PlantRow; period: Period }
+interface Ctx {
+  data: SavingsData; plant: PlantRow;
+  /** the trade days the bill settles */
+  period: Period;
+  /** the bill month, 'YYYY-MM': its DISCOM ToD tariff prices the grid benchmark */
+  bill: string;
+  view: SavingsView;
+}
+
+/** "December 2026 bill · 1–30 Nov 2026 trades" */
+const billSub = (c: Ctx) => `${monthLabel(c.bill)} bill · ${formatRange(c.period.from, c.period.to)} trades`;
+/** "December's DISCOM ToD tariff" when re-priced, else the trade day's */
+const tariffOf = (c: Ctx) => (c.data.rows.some((r) => r.repriced) ? `${monthName(c.bill)}’s DISCOM ToD tariff` : 'the DISCOM ToD tariff');
 
 
 function NoRows({ title, ctx }: { title: string; ctx: Ctx }) {
   return (
-    <Card title={title} sub={`${ctx.plant.name} · ${formatRange(ctx.period.from, ctx.period.to)}`}>
-      <Empty title="No savings statements in this period" icon="receipt">Daily statements appear here once they’re final, usually the day after trading.</Empty>
+    <Card title={title} sub={`${ctx.plant.name} · ${billSub(ctx)}`}>
+      <Empty title="No savings statements for this bill" icon="receipt">Daily statements appear here once they’re final, usually the day after trading.</Empty>
     </Card>
   );
 }
 
 // ---------------------------------------------------------------------------- folder
-function SavingsFolder({ data, plant, period, title }: Ctx & { title?: string }) {
+function SavingsFolder({ title, ...ctx }: Ctx & { title?: string }) {
+  const { data, plant, period, bill, view } = ctx;
   const t = data.totals;
   const { whole, paise } = rupeeParts(t.savings);
   const below = t.percentBelow;
@@ -39,15 +53,15 @@ function SavingsFolder({ data, plant, period, title }: Ctx & { title?: string })
       <Sheet kicker="Volume bought"><b>{compact(t.volumeKwh)} kWh</b></Sheet>
     </>}>
       <div className="eg-folder__head">
-        <h2 className="eg-folder__title">{title ?? 'Savings'}</h2>
-        <p className="eg-folder__sub"><span className="ecv-nowrap">{plant.name}</span><br /><span className="ecv-nowrap">{formatRange(period.from, period.to)}</span></p>
+        <h2 className="eg-folder__title">{view === 'projected' ? 'Projected savings' : (title ?? 'Savings')}</h2>
+        <p className="eg-folder__sub"><span className="ecv-nowrap">{plant.name} · {monthLabel(bill)} bill</span><br /><span className="ecv-nowrap">{formatRange(period.from, period.to)} trades</span></p>
       </div>
       {data.rows.length === 0 ? (
-        <div className="ecv-folder-empty"><b>No savings statements in this period.</b><span>Pick another range above.</span></div>
+        <div className="ecv-folder-empty"><b>No savings statements for this bill.</b><span>Pick another bill above.</span></div>
       ) : (
         <div className="ecv-sv-hero">
           <div>
-            <div className="eg-overline ecv-on-folder-muted">Total net savings</div>
+            <div className="eg-overline ecv-on-folder-muted">{view === 'projected' ? 'Projected net savings' : 'Total net savings'}</div>
             <div className="ecv-big ecv-big--money">{whole}<span>{paise}</span></div>
           </div>
           {below !== null ? (
@@ -65,7 +79,8 @@ function SavingsFolder({ data, plant, period, title }: Ctx & { title?: string })
 }
 
 // ---------------------------------------------------------------------------- tiles
-function SavingsTiles({ data, period, tiles }: Ctx & { tiles: readonly string[] }) {
+function SavingsTiles({ tiles, ...ctx }: Ctx & { tiles: readonly string[] }) {
+  const { data, period, bill, view } = ctx;
   const t = data.totals;
   const range = formatRange(period.from, period.to).replace(/ \d{4}$/, '');
   const render = (k: string) => {
@@ -74,9 +89,9 @@ function SavingsTiles({ data, period, tiles }: Ctx & { tiles: readonly string[] 
         foot={`${t.tradeDays} trade day${t.tradeDays === 1 ? '' : 's'}`} />;
       case 'landed': return <StatTile key={k} series="gov" label="Avg landed tariff" icon="trend" date="Weighted by volume"
         value={t.landedRate !== null ? `₹${t.landedRate.toFixed(2)}` : '—'} unit="/ kWh" foot="Includes STU, CTU, CSS, ED and losses" />;
-      case 'benchmark': return <StatTile key={k} series="grid" label="Grid benchmark" icon="shield" date="DISCOM"
+      case 'benchmark': return <StatTile key={k} series="grid" label="Grid benchmark" icon="shield" date={data.rows.some((r) => r.repriced) ? `DISCOM · ${monthName(bill).slice(0, 3)} tariff` : 'DISCOM'}
         value={t.benchmarkRate !== null ? `₹${t.benchmarkRate.toFixed(2)}` : '—'} unit="/ kWh" foot={t.estimatedDays + t.impliedDays ? `ToD weighted · ${t.estimatedDays + t.impliedDays} day${t.estimatedDays + t.impliedDays === 1 ? "" : "s"} ≈` : "ToD weighted baseline"} />;
-      case 'savings': return <StatTile key={k} series="iex" label="Net savings" icon="rupee" date={range}
+      case 'savings': return <StatTile key={k} series="iex" label={view === 'projected' ? 'Projected savings' : 'Net savings'} icon="rupee" date={range}
         value={rupees(t.savings)} foot={t.best ? `Best day ${formatDayMonth(t.best.trade_date)}` : '—'} />;
       case 'percent_below': return <StatTile key={k} series="solar" label="Below benchmark" icon="arrow-up" date={range}
         value={t.percentBelow !== null ? pct(t.percentBelow) : '—'} foot="Savings ÷ grid cost" />;
@@ -87,9 +102,10 @@ function SavingsTiles({ data, period, tiles }: Ctx & { tiles: readonly string[] 
 }
 
 // ---------------------------------------------------------------------------- daily chart
-function SavingsDaily({ data, plant, period, title }: Ctx & { title?: string }) {
+function SavingsDaily({ title, ...ctx }: Ctx & { title?: string }) {
+  const { data, period } = ctx;
   const head = title ?? 'Daily net savings and volume';
-  if (!data.rows.length) return <NoRows title={head} ctx={{ data, plant, period }} />;
+  if (!data.rows.length) return <NoRows title={head} ctx={ctx} />;
   const oneMonth = period.from.slice(0, 7) === period.to.slice(0, 7);
   const labels = data.rows.map((r) => (oneMonth ? String(Number(r.trade_date.slice(8))) : `${Number(r.trade_date.slice(8))}/${Number(r.trade_date.slice(5, 7))}`));
   const savings = data.rows.map((r) => Math.max(0, r.net_savings_per_day || 0));      // negative days drawn as 0
@@ -135,9 +151,10 @@ function CostRow({ series, name, value, whole, note }: { series: SeriesKey; name
   );
 }
 
-function SavingsCharges({ data, plant, period, title }: Ctx & { title?: string }) {
+function SavingsCharges({ title, ...ctx }: Ctx & { title?: string }) {
+  const { data, period } = ctx;
   const head = title ?? 'Where the landed cost goes';
-  if (!data.rows.length) return <NoRows title={head} ctx={{ data, plant, period }} />;
+  if (!data.rows.length) return <NoRows title={head} ctx={ctx} />;
   const t = data.totals;
   const whole = t.iexCost || 1;
   const L = t.losses;
@@ -206,12 +223,13 @@ function SavingsCharges({ data, plant, period, title }: Ctx & { title?: string }
 }
 
 // ---------------------------------------------------------------------------- ToD split
-function SavingsTod({ data, plant, period, title }: Ctx & { title?: string }) {
+function SavingsTod({ title, ...ctx }: Ctx & { title?: string }) {
+  const { data, plant } = ctx;
   const head = title ?? 'Time of day split';
-  const sub = `Cleared blocks priced at the DISCOM ToD tariff for ${plant.voltage_level?.replace('_kv', ' kV') ?? 'the plant'} + FPPCA`;
+  const sub = `Cleared blocks priced at ${tariffOf(ctx)} for ${plant.voltage_level?.replace('_kv', ' kV') ?? 'the plant'} + FPPCA`;
   if (!data.tod.length) {
     return <Card title={head} sub={sub} actions={<Chip tone="warning">Indicative</Chip>}>
-      <Empty title="No cleared blocks with a matching ToD tariff in this period" icon="clock" />
+      <Empty title="No cleared blocks with a matching ToD tariff for this bill" icon="clock" />
     </Card>;
   }
   const total = data.tod.reduce((a, r) => a + r.kwh, 0) || 1;
@@ -306,13 +324,14 @@ function DayPdf({ row, plantId }: { row: SavingsRow; plantId: number }) {
 }
 
 // ---------------------------------------------------------------------------- table
-function SavingsTable({ data, plant, period, title }: Ctx & { title?: string }) {
+function SavingsTable({ title, ...ctx }: Ctx & { title?: string }) {
+  const { data, plant } = ctx;
   const head = title ?? 'Daily statement';
-  if (!data.rows.length) return <NoRows title={head} ctx={{ data, plant, period }} />;
+  if (!data.rows.length) return <NoRows title={head} ctx={ctx} />;
   const t = data.totals;
   const provisional = data.rows.filter((r) => !r.is_locked).length;
   return (
-    <Card title={head} sub={`${plant.name} · ${formatRange(period.from, period.to)} · locked figures are final`}
+    <Card title={head} sub={`${plant.name} · ${billSub(ctx)} · grid cost at ${tariffOf(ctx)}${data.rows.some((r) => r.repriced) ? '; statement files show the trade month’s' : ''} · locked figures are final`}
       actions={<>
         <PeriodSheets rows={data.rows} plantId={plant.plant_id} />
         {t.allLocked ? <Chip tone="accent"><Icon name="check" size={13} />Locked</Chip> : <Chip tone="warning">Provisional · {provisional} day{provisional === 1 ? '' : 's'}</Chip>}

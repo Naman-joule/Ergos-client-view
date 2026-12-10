@@ -1,0 +1,214 @@
+"""UPSLDC monthly energy account -> reporting database (table upsldc_energy_account, migration 013).
+
+UPSLDC publishes one open-access energy account PDF per consumer and month at
+https://nrt.upsldc.org/eass/portal/mis/GeneratorMEAReport.jsp. Page 4 ("TOD wise Open Access Transactions")
+gives, per ToD time period, the drawee's share of inter-state (A) and intra-state (B) power, their total
+(C = A + B) and the total after transmission losses. This loads those rows for one plant and year.
+
+    python sync/upsldc_energy_account.py --gen-id 945 --plant-id 7 --year 2026 --dry-run
+    python sync/upsldc_energy_account.py --gen-id 945 --plant-id 7 --year 2026
+    python sync/upsldc_energy_account.py --gen-id 945 --plant-id 7 --year 2026 --months 11-12
+
+--gen-id is UPSLDC's generator id (the "Select Generator" value; Haldiram A65 is 945 under category OA).
+Re-running refreshes the months it finds (one transaction, upsert), so a newly published month or a
+revised version just replaces what was there.
+
+Environment:
+    TARGET_DATABASE_URL  reporting DB as owner (Supabase session pooler, port 5432)
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+
+from dotenv import find_dotenv, load_dotenv
+import pdfplumber
+import psycopg
+
+sync_dir = Path(__file__).resolve().parent
+load_dotenv(find_dotenv(usecwd=True))
+load_dotenv(sync_dir / ".env")
+load_dotenv(sync_dir.parent / ".env")
+
+log = logging.getLogger("upsldc")
+
+PORTAL = "https://nrt.upsldc.org"
+LIST_URL = f"{PORTAL}/eass/portal/mis/GeneratorMEAReport.jsp"
+MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+UA = {"User-Agent": "ergos-client-view upsldc loader"}
+
+# one row of the month list: month, year, version, then the PDF link
+LIST_ROW = re.compile(
+    r"<td[^>]*>\s*(" + "|".join(MONTHS) + r")\s*</td>\s*<td[^>]*>\s*(\d{4})\s*</td>\s*<td[^>]*>\s*(\d+)\s*</td>"
+    r".*?href=\"([^\"]+?\.pdf)\"",
+    re.S | re.I,
+)
+NUM = r"(-?[\d,]*\.?\d+)"
+# '5 hrs to 11 hrs  A  intra-state-schedules  B  C  after-losses'
+PERIOD_ROW = re.compile(rf"^(\d+\s*hrs\s+to\s+\d+\s*hrs)\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
+TOTAL_ROW = re.compile(rf"^Total\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
+TOD_HEADING = "TOD wise Open Access Transactions"
+
+
+@dataclass
+class Report:
+    month: int
+    year: int
+    version: int
+    path: str
+
+
+@dataclass
+class Row:
+    row_no: int
+    time_period: str
+    a: Decimal          # inter-state schedule at CTU-STU periphery (A)
+    b: Decimal          # share of drawee from actual gross injection of intra-state generation (B)
+    c: Decimal          # total share of drawee (C = A + B)
+    after_losses: Decimal
+
+
+def dec(s: str) -> Decimal:
+    return Decimal(s.replace(",", ""))
+
+
+def http(url: str, data: dict[str, str] | None = None) -> bytes:
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, headers=UA)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def list_reports(gen_cat: int, gen_id: int, year: int) -> list[Report]:
+    html = http(LIST_URL, {"genCat": str(gen_cat), "genID": str(gen_id), "year": str(year), "display": "display"}).decode("utf-8", "replace")
+    out: dict[int, Report] = {}
+    for mon, yr, ver, path in LIST_ROW.findall(html):
+        if int(yr) != year:
+            continue
+        m = MONTHS.index(mon.upper()) + 1
+        r = Report(m, int(yr), int(ver), path)
+        if m not in out or r.version > out[m].version:      # keep the latest version of each month
+            out[m] = r
+    return [out[m] for m in sorted(out)]
+
+
+def parse_tod_page(pdf_path: Path) -> tuple[list[Row], str]:
+    """Rows of the ToD table (page 4 in UPSLDC's layout; found by its heading), checked against its Total row."""
+    with pdfplumber.open(pdf_path) as pdf:
+        pages = [(i, p.extract_text() or "") for i, p in enumerate(pdf.pages, 1)]
+    hit = [(i, t) for i, t in pages if TOD_HEADING.lower() in t.lower()]
+    if not hit:
+        raise ValueError(f"{pdf_path.name}: no page headed '{TOD_HEADING}'")
+    page_no, text = hit[0]
+    entity = ""
+    m = re.search(rf"{TOD_HEADING} for (.+)", text, re.I)
+    if m:
+        entity = m.group(1).strip()
+    rows: list[Row] = []
+    total = None
+    for line in (l.strip() for l in text.splitlines()):
+        if (pm := PERIOD_ROW.match(line)):
+            tp, a, _intra_sched, b, c, after = pm.groups()
+            rows.append(Row(len(rows) + 1, re.sub(r"\s+", " ", tp), dec(a), dec(b), dec(c), dec(after)))
+        elif (tm := TOTAL_ROW.match(line)):
+            total = [dec(v) for v in tm.groups()]
+    if not rows:
+        raise ValueError(f"{pdf_path.name}: page {page_no} has no time-period rows")
+    if page_no != 4:
+        log.warning("%s: ToD table found on page %d, not 4", pdf_path.name, page_no)
+    for r in rows:
+        if abs(r.a + r.b - r.c) > Decimal("0.01"):
+            log.warning("%s %s: C %s != A %s + B %s", pdf_path.name, r.time_period, r.c, r.a, r.b)
+    if total is None:
+        log.warning("%s: no Total row to check against", pdf_path.name)
+    else:
+        t_a, _t_sched, t_b, t_c, t_after = total
+        for name, got, want in (("A", sum(r.a for r in rows), t_a), ("B", sum(r.b for r in rows), t_b),
+                                ("C", sum(r.c for r in rows), t_c), ("after losses", sum(r.after_losses for r in rows), t_after)):
+            if abs(got - want) > Decimal("0.01"):
+                raise ValueError(f"{pdf_path.name}: {name} rows sum to {got}, Total row says {want}")
+    return rows, entity
+
+
+def month_set(spec: str | None) -> set[int] | None:
+    if not spec:
+        return None
+    out: set[int] = set()
+    for part in spec.split(","):
+        lo, _, hi = part.partition("-")
+        out.update(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--gen-id", type=int, required=True, help="UPSLDC generator id (genID)")
+    p.add_argument("--gen-cat", type=int, default=7, help="UPSLDC generator category (default 7 = OA)")
+    p.add_argument("--plant-id", type=int, required=True, help="reporting-DB plant_id the rows belong to")
+    p.add_argument("--year", type=int, required=True)
+    p.add_argument("--months", help="e.g. 1-11 or 3,5 (default: every month UPSLDC has published)")
+    p.add_argument("--dry-run", action="store_true", help="parse and print; write nothing")
+    args = p.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    wanted = month_set(args.months)
+    reports = [r for r in list_reports(args.gen_cat, args.gen_id, args.year) if wanted is None or r.month in wanted]
+    if not reports:
+        log.error("UPSLDC lists no %d reports for generator %d (category %d)", args.year, args.gen_id, args.gen_cat)
+        return 1
+
+    parsed: list[tuple[Report, list[Row]]] = []
+    with tempfile.TemporaryDirectory(prefix="upsldc-") as tmp:
+        for r in reports:
+            f = Path(tmp) / f"{r.year}-{r.month:02d}.pdf"
+            f.write_bytes(http(PORTAL + r.path))
+            rows, entity = parse_tod_page(f)
+            parsed.append((r, rows))
+            log.info("%s %d v%d · %s · %d rows", MONTHS[r.month - 1], r.year, r.version, entity, len(rows))
+
+    for r, rows in parsed:
+        for x in rows:
+            print(f"{r.year}-{r.month:02d}  {x.time_period:<18} A={x.a:>12}  B={x.b:>12}  C={x.c:>12}  after losses={x.after_losses:>12}")
+
+    if args.dry_run:
+        log.info("dry run: nothing written")
+        return 0
+
+    url = os.environ.get("TARGET_DATABASE_URL")
+    if not url:
+        log.error("TARGET_DATABASE_URL is not set")
+        return 1
+    with psycopg.connect(url) as conn, conn.transaction():
+        for r, rows in parsed:
+            # a revised month may have fewer rows: clear it first so no stale row survives
+            conn.execute("DELETE FROM upsldc_energy_account WHERE plant_id = %s AND year = %s AND month = %s",
+                         (args.plant_id, r.year, r.month))
+            for x in rows:
+                conn.execute(
+                    """INSERT INTO upsldc_energy_account
+                         (plant_id, upsldc_gen_id, year, month, row_no, time_period, inter_state_schedule_mwh,
+                          intra_state_share_mwh, total_share_mwh, total_share_after_losses_mwh, report_version, source_pdf)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (plant_id, year, month, row_no) DO UPDATE SET
+                         upsldc_gen_id = EXCLUDED.upsldc_gen_id, time_period = EXCLUDED.time_period,
+                         inter_state_schedule_mwh = EXCLUDED.inter_state_schedule_mwh,
+                         intra_state_share_mwh = EXCLUDED.intra_state_share_mwh, total_share_mwh = EXCLUDED.total_share_mwh,
+                         total_share_after_losses_mwh = EXCLUDED.total_share_after_losses_mwh,
+                         report_version = EXCLUDED.report_version, source_pdf = EXCLUDED.source_pdf, loaded_at = now()""",
+                    (args.plant_id, args.gen_id, r.year, r.month, x.row_no, x.time_period, x.a, x.b, x.c, x.after_losses,
+                     r.version, r.path))
+    log.info("loaded %d months, %d rows for plant %d", len(parsed), sum(len(x) for _, x in parsed), args.plant_id)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

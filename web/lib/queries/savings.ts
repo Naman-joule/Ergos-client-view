@@ -1,36 +1,11 @@
 import 'server-only';
 import { STATEMENT_OF_PLANT } from './statement';
 import type { Query } from '../db';
-import { addDays, daysBetween, formatWeekday, isYmd, istToday, monthStart } from '../time';
+import { addDays, formatWeekday } from '../time';
+import { repriceRows, type BillMonth, type DayRates } from '../bill-month';
 
-// ---------------------------------------------------------------------------- period
-export type Preset = 'this_month' | 'last_month' | 'last_30';
-export interface Period { from: string; to: string; preset: Preset | null; clamped: boolean; explicit: boolean }
-
-export function resolvePeriod(p: { from?: unknown; to?: unknown; preset?: unknown }, today = istToday()): Period {
-  const yesterday = addDays(today, -1);
-  const one = (v: unknown) => (Array.isArray(v) ? v[0] : v);
-  const preset = one(p.preset);
-  if (preset === 'this_month') return { from: monthStart(yesterday), to: yesterday, preset, clamped: false, explicit: true };
-  if (preset === 'last_month') {
-    const lastMonthEnd = addDays(monthStart(today), -1);
-    return { from: monthStart(lastMonthEnd), to: lastMonthEnd, preset, clamped: false, explicit: true };
-  }
-  if (preset === 'last_30') return { from: addDays(today, -30), to: yesterday, preset, clamped: false, explicit: true };
-
-  let from = isYmd(one(p.from)) ? (one(p.from) as string) : monthStart(yesterday);
-  let to = isYmd(one(p.to)) ? (one(p.to) as string) : yesterday;
-  if (to > today) to = today;
-  if (from > to) [from, to] = [to, from];
-  let clamped = false;
-  if (daysBetween(from, to) > 365) { from = addDays(to, -365); clamped = true; }   // 366 days inclusive
-  return { from, to, preset: null, clamped, explicit: isYmd(one(p.from)) || isYmd(one(p.to)) };
-}
-
-/** The month of `latest`, up to that day: used when the default period has no statements. */
-export function periodEndingAt(latest: string): Period {
-  return { from: monthStart(latest), to: latest, preset: null, clamped: false, explicit: false };
-}
+/** The trade days a savings view covers (inclusive). */
+export interface Period { from: string; to: string }
 
 // ---------------------------------------------------------------------------- data
 export interface SavingsRow {
@@ -49,6 +24,8 @@ export interface SavingsRow {
   benchmark_estimated?: boolean;
   /** how the missing benchmark was filled: implied from ergOS's own savings, or estimated from the DISCOM tariff */
   benchmark_source?: 'implied' | 'tariff';
+  /** true when the grid benchmark was re-priced at the bill month's DISCOM ToD tariff (see repriceRows) */
+  repriced?: boolean;
 }
 
 /** Charges grouped the way a bill reads: what each one pays for. */
@@ -214,6 +191,94 @@ export async function estimateBenchmarks(q: Query, plantId: number, rows: Saving
   });
 }
 
+const hasTodSchedule = async (q: Query) =>
+  (await q<{ ok: boolean }>(`SELECT to_regprocedure('app_tod_schedule(integer,date)') IS NOT NULL AS ok`))[0]!.ok;
+
+/**
+ * Indicative ToD split: cleared blocks priced at the plant's DISCOM ToD tariff (voltage level + FPPCA), via
+ * app_tod_schedule() per month (migration 005: falls back to the same DISCOM / state and nearest month).
+ * With `tariffDay`, every block is priced at that day's month instead of its own (a bill month's tariff).
+ */
+export async function loadTodSplit(q: Query, plantId: number, period: Period, tariffDay: string | null = null): Promise<TodSplitRow[]> {
+  if (await hasTodSchedule(q)) {
+    return q<TodSplitRow>(`
+      WITH b AS (
+        SELECT coalesce($4::date, date_trunc('month', date)::date) AS m, block_no,
+               coalesce(cleared_quantity, cleared_quantity_mw * 250) AS kwh,
+               coalesce(landed_cost, coalesce(cleared_quantity, cleared_quantity_mw * 250) * landed_cost_rs_per_kwh) AS landed
+        FROM trading_result_block
+        WHERE plant_id = $1 AND date BETWEEN $2::date AND $3::date AND upper(type_) = 'BUY'
+      ), s AS (
+        SELECT mo.m, t.block, t.tod, t.grid_rate
+        FROM (SELECT DISTINCT m FROM b) mo CROSS JOIN LATERAL app_tod_schedule($1, mo.m) t
+      )
+      SELECT upper(regexp_replace(s.tod, '[^A-Za-z]', '', 'g')) AS tod_type,
+             sum(b.kwh)::float8 AS kwh, sum(b.landed)::float8 AS landed, sum(b.kwh * s.grid_rate)::float8 AS grid
+      FROM b JOIN s ON s.m = b.m AND s.block = b.block_no
+      GROUP BY 1
+      ORDER BY CASE upper(regexp_replace(s.tod, '[^A-Za-z]', '', 'g')) WHEN 'PEAK' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END`,
+      [plantId, period.from, period.to, tariffDay]);
+  }
+  return q<TodSplitRow>(`
+    SELECT t.tod_type,
+           sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250))::float8 AS kwh,
+           sum(coalesce(b.landed_cost, coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) * b.landed_cost_rs_per_kwh))::float8 AS landed,
+           sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250)
+               * (CASE p.voltage_level WHEN '132_kv' THEN t.tariff_132_kv WHEN '66_kv' THEN t.tariff_66_kv ELSE t.tariff_33_kv END
+                  + coalesce(t.fppca_charge, 0)))::float8 AS grid
+    FROM trading_result_block b
+    JOIN plant p ON p.plant_id = b.plant_id
+    JOIN state_grid_discom_tariff t
+      ON t.plant_id = b.plant_id AND t.block = b.block_no
+     AND t.year = extract(year FROM coalesce($4::date, b.date))::int AND t.month = extract(month FROM coalesce($4::date, b.date))::int
+    WHERE b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date AND upper(b.type_) = 'BUY'
+    GROUP BY t.tod_type
+    ORDER BY CASE upper(t.tod_type) WHEN 'PEAK' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END`, [plantId, period.from, period.to, tariffDay]);
+}
+
+export interface BillMonthData extends SavingsData {
+  /** 'YYYY-MM' of the tariff actually used when the bill month has none published yet (nearest month), else null */
+  tariffFallback: string | null;
+  /** false when the database has no app_tod_schedule, so nothing could be re-priced */
+  repriced: boolean;
+}
+
+/**
+ * The savings a bill settles: the trade month's statements, with each day's grid benchmark re-priced at the
+ * bill month's DISCOM ToD tariff (repriceRows), and the ToD split priced at the bill month's tariff too.
+ */
+export async function loadBillMonth(q: Query, plantId: number, plantName: string, bm: BillMonth, profileDays: number | null): Promise<BillMonthData> {
+  const data = await loadSavings(q, plantId, plantName, bm.trade, profileDays);
+  if (!(await hasTodSchedule(q))) return { ...data, tariffFallback: null, repriced: false };
+  const days = data.rows.filter((r) => r.volume_cleared_kwh > 0).map((r) => r.trade_date);
+  const [rates, tod, src] = await Promise.all([
+    days.length
+      ? q<{ day: string; trade: number | null; bill: number | null }>(`
+          WITH d AS (SELECT unnest($2::date[]) AS day),
+          st AS (SELECT d.day, t.block, t.grid_rate FROM d CROSS JOIN LATERAL app_tod_schedule($1, d.day) t WHERE t.grid_rate > 0),
+          sb AS (SELECT t.block, t.grid_rate FROM app_tod_schedule($1, $3::date) t WHERE t.grid_rate > 0),
+          b AS (SELECT date AS day, block_no, sum(coalesce(cleared_quantity, cleared_quantity_mw * 250))::float8 AS kwh
+                FROM trading_result_block
+                WHERE plant_id = $1 AND date = ANY($2::date[]) AND upper(type_) = 'BUY'
+                GROUP BY 1, 2)
+          -- weighted by the day's cleared blocks; a day without block data falls back to the flat average rate
+          SELECT st.day::text AS day,
+                 CASE WHEN sum(b.kwh) > 0 THEN (sum(b.kwh * st.grid_rate) / sum(b.kwh)) ELSE avg(st.grid_rate) END::float8 AS trade,
+                 CASE WHEN sum(b.kwh) > 0 THEN (sum(b.kwh * sb.grid_rate) / sum(b.kwh)) ELSE avg(sb.grid_rate) END::float8 AS bill
+          FROM st JOIN sb ON sb.block = st.block
+          LEFT JOIN b ON b.day = st.day AND b.block_no = st.block
+          GROUP BY 1`, [plantId, days, bm.tariffDay])
+      : Promise.resolve([]),
+    loadTodSplit(q, plantId, bm.trade, bm.tariffDay),
+    q<{ ym: string | null }>(`SELECT max(to_char(make_date(src_year, src_month, 1), 'YYYY-MM')) AS ym FROM app_tod_schedule($1, $2::date)`,
+      [plantId, bm.tariffDay]),
+  ]);
+  const byDay = new Map<string, DayRates>(rates.map((r) => [r.day, { trade: r.trade, bill: r.bill }]));
+  const rows = repriceRows(data.rows, byDay);
+  const used = src[0]?.ym ?? null;
+  return { ...data, rows, totals: totalsOf(rows), tod, tariffFallback: used && used !== bm.bill ? used : null, repriced: true };
+}
+
 export async function loadSavings(q: Query, plantId: number, plantName: string, period: Period, profileDays: number | null): Promise<SavingsData> {
   const [rows, tod, heatRaw] = await Promise.all([
     q<SavingsRow>(`
@@ -230,41 +295,7 @@ export async function loadSavings(q: Query, plantId: number, plantName: string, 
       FROM iex_tod_daily_obligation o
       WHERE ${STATEMENT_OF_PLANT} AND o.trade_date BETWEEN $3::date AND $4::date
       ORDER BY o.trade_date, (o.plant_id IS NULL), o.id DESC`, [plantId, plantName, period.from, period.to]),
-    // Indicative ToD split: cleared blocks priced at the plant's DISCOM ToD tariff (voltage level + FPPCA),
-    // via app_tod_schedule() per month (migration 005: falls back to the same DISCOM / state and nearest month).
-    q<{ ok: boolean }>(`SELECT to_regprocedure('app_tod_schedule(integer,date)') IS NOT NULL AS ok`).then(([{ ok }]) => ok
-      ? q<TodSplitRow>(`
-          WITH b AS (
-            SELECT date_trunc('month', date)::date AS m, block_no,
-                   coalesce(cleared_quantity, cleared_quantity_mw * 250) AS kwh,
-                   coalesce(landed_cost, coalesce(cleared_quantity, cleared_quantity_mw * 250) * landed_cost_rs_per_kwh) AS landed
-            FROM trading_result_block
-            WHERE plant_id = $1 AND date BETWEEN $2::date AND $3::date AND upper(type_) = 'BUY'
-          ), s AS (
-            SELECT mo.m, t.block, t.tod, t.grid_rate
-            FROM (SELECT DISTINCT m FROM b) mo CROSS JOIN LATERAL app_tod_schedule($1, mo.m) t
-          )
-          SELECT upper(regexp_replace(s.tod, '[^A-Za-z]', '', 'g')) AS tod_type,
-                 sum(b.kwh)::float8 AS kwh, sum(b.landed)::float8 AS landed, sum(b.kwh * s.grid_rate)::float8 AS grid
-          FROM b JOIN s ON s.m = b.m AND s.block = b.block_no
-          GROUP BY 1
-          ORDER BY CASE upper(regexp_replace(s.tod, '[^A-Za-z]', '', 'g')) WHEN 'PEAK' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END`,
-          [plantId, period.from, period.to])
-      : q<TodSplitRow>(`
-          SELECT t.tod_type,
-                 sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250))::float8 AS kwh,
-                 sum(coalesce(b.landed_cost, coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) * b.landed_cost_rs_per_kwh))::float8 AS landed,
-                 sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250)
-                     * (CASE p.voltage_level WHEN '132_kv' THEN t.tariff_132_kv WHEN '66_kv' THEN t.tariff_66_kv ELSE t.tariff_33_kv END
-                        + coalesce(t.fppca_charge, 0)))::float8 AS grid
-          FROM trading_result_block b
-          JOIN plant p ON p.plant_id = b.plant_id
-          JOIN state_grid_discom_tariff t
-            ON t.plant_id = b.plant_id AND t.block = b.block_no
-           AND t.year = extract(year FROM b.date)::int AND t.month = extract(month FROM b.date)::int
-          WHERE b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date AND upper(b.type_) = 'BUY'
-          GROUP BY t.tod_type
-          ORDER BY CASE upper(t.tod_type) WHEN 'PEAK' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END`, [plantId, period.from, period.to])),
+    loadTodSplit(q, plantId, period),
     profileDays
       ? q<{ d: string; block_no: number; kwh: number }>(`
           SELECT date::text AS d, block_no, sum(coalesce(cleared_quantity, cleared_quantity_mw * 250))::float8 AS kwh

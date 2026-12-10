@@ -2,16 +2,20 @@ import { requireUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
 import { rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
-import { latestStatementDate, loadSavings, periodEndingAt, resolvePeriod } from '@/lib/queries/savings';
+import { latestStatementDate, loadBillMonth } from '@/lib/queries/savings';
 import { syncLagMinutes } from '@/lib/queries/sync';
+import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
+import { loadRealisedInputs } from '@/lib/queries/realised';
 import { loadSpec } from '@/lib/dashboard/load';
 import { visibleSavings } from '@/lib/dashboard/registry';
-import { currentBlock, formatDate, formatRange, istToday } from '@/lib/time';
+import { addMonths, billFor, billOfTrade, monthLabel, monthName, resolveBillMonth, type BillMonth } from '@/lib/bill-month';
+import { currentBlock, formatDate, formatDayMonth, formatRange, istToday } from '@/lib/time';
 import { href, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
 import { WidgetCell, WidgetGrid } from '@/components/widgets/WidgetGrid';
 import { SavingsWidgetView } from '@/components/widgets/savings/SavingsWidgets';
+import { Settlement } from '@/components/widgets/savings/Settlement';
 import { Empty, Notice } from '@/components/ui/Empty';
 import { isInternal } from '@/lib/audience';
 import { Icon } from '@/components/ui/Icon';
@@ -23,7 +27,8 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const user = await requireUser('view_savings');
   const sp = await searchParams;
   const today = istToday();
-  const asked = resolvePeriod(sp, today);
+  const current = today.slice(0, 7);
+  const asked = resolveBillMonth(sp, today);
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -34,18 +39,30 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
     const profile = loaded.spec.pages.savings.widgets.find((w) => w.type === 'savings.profile');
     const days = profile && 'days' in profile ? profile.days : null;
     const { plant_id: plantId, name: plantName } = sel.plant;
-    let period = asked;
-    let data = await loadSavings(q, plantId, plantName, period, days);
-    // Nothing in the period: find the plant's latest statement. Without a range in the URL, show
-    // that month instead of an empty page; with one, say where the data is.
-    const latest = data.rows.length ? null : await latestStatementDate(q, plantId, plantName);
-    let fellBack = false;
-    if (latest && !asked.explicit) {
-      period = periodEndingAt(latest);
-      data = await loadSavings(q, plantId, plantName, period, days);
-      fellBack = true;
+    let bm: BillMonth = asked;
+
+    if (bm.view === 'realised') {
+      // Realised: only UPSLDC's energy account for the month the bill settles. With no bill in the URL and none
+      // loaded for that month yet, show the latest month that is loaded instead of an empty page.
+      const accountOf = (b: BillMonth) => { const [y, m] = b.trade.from.split('-').map(Number) as [number, number]; return loadEnergyAccount(q, plantId, y, m); };
+      let account = await accountOf(bm);
+      const latestAccount = account.length ? null : await latestEnergyAccountMonth(q, plantId);
+      let fellBack = false;
+      if (latestAccount && !bm.explicit && billOfTrade(`${latestAccount}-01`) <= current) {
+        bm = billFor('realised', billOfTrade(`${latestAccount}-01`), today);
+        account = await accountOf(bm);
+        fellBack = true;
+      }
+      // savings inputs: IEX and solar for the OA month (the bill's trade month), the grid ToD tariff for the
+      // consumption month (the bill month)
+      const realised = account.length ? await loadRealisedInputs(q, plantId, bm.trade.from.slice(0, 7), bm.bill) : null;
+      return { scope, sel, lag, loaded, bm, account, latestAccount, fellBack, realised, data: null, latest: null } as const;
     }
-    return { scope, sel, lag, loaded, data, period, latest, fellBack } as const;
+
+    // Projected: ergOS's savings statements for the next bill, re-priced at its tariff.
+    const data = await loadBillMonth(q, plantId, plantName, bm, days);
+    const latest = data.rows.length ? null : await latestStatementDate(q, plantId, plantName);
+    return { scope, sel, lag, loaded, bm, data, latest, account: [], latestAccount: null, fellBack: false, realised: null } as const;
   });
 
   if (!view.sel) {
@@ -55,19 +72,70 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       </Shell>
     );
   }
-  const { sel, loaded, data, period, latest, fellBack } = view;
+  const { sel, loaded, data, bm, latest, fellBack, account, latestAccount, realised } = view;
   const widgets = visibleSavings(loaded.spec, user.permissions);
-  // Switching plant or client keeps only a range the user picked, so each plant opens on its own latest data.
-  const keepRange: Record<string, string> = asked.preset ? { preset: asked.preset } : asked.explicit ? { from: asked.from, to: asked.to } : {};
   const internal = isInternal(user);
-  const link = (plant: number) => href('/savings', { client: sel.client.client_id, plant, ...keepRange });
+  const projected = bm.view === 'projected';
+  const bill = monthLabel(bm.bill);
+  const tradeMonth = monthLabel(addMonths(bm.bill, -1));
+
+  // Switching plant or client keeps the tab, and on Realised a bill the user picked.
+  const keep: Record<string, string> = projected ? { view: 'projected' } : asked.explicit ? { bill: asked.bill } : {};
+  const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
+  const realisedHref = (b?: string) => href('/savings', { ...base, bill: b && b !== current ? b : null });
+  const latestBill = latest ? billOfTrade(latest) : null;
+  const latestHref = latestBill ? (latestBill > current ? href('/savings', { ...base, view: 'projected' }) : realisedHref(latestBill)) : null;
+  const accountBill = latestAccount ? billOfTrade(`${latestAccount}-01`) : null;
+
+  const controls = <>
+    <nav className="eg-seg eg-seg--glass ecv-modes" aria-label="Savings">
+      <a href={realisedHref(asked.view === 'realised' && asked.explicit ? asked.bill : undefined)} aria-current={!projected ? 'true' : undefined}>Realised savings</a>
+      <a href={href('/savings', { ...base, view: 'projected' })} aria-current={projected ? 'true' : undefined}>Projected savings</a>
+    </nav>
+    {projected ? (
+      <span className="eg-chip eg-chip--lg"><Icon name="calendar" size={14} />{bill} bill</span>
+    ) : (
+      <>
+        <div className="eg-row ecv-pager">
+          <a className="eg-icon-btn eg-icon-btn--sm" href={realisedHref(addMonths(bm.bill, -1))} aria-label="Previous bill"><Icon name="chevron-left" size={18} /></a>
+          <span className="eg-chip eg-chip--lg"><Icon name="calendar" size={14} />{bill} bill</span>
+          {bm.bill >= current
+            ? <span className="eg-icon-btn eg-icon-btn--sm ecv-disabled" aria-disabled="true" aria-label="Next bill"><Icon name="chevron-right" size={18} /></span>
+            : <a className="eg-icon-btn eg-icon-btn--sm" href={realisedHref(addMonths(bm.bill, 1))} aria-label="Next bill"><Icon name="chevron-right" size={18} /></a>}
+        </div>
+      </>
+    )}
+  </>;
+
+  const tariffNote = data?.tariffFallback
+    ? ` ${monthName(bm.bill)}’s DISCOM ToD tariff isn’t published yet, so the grid cost uses ${monthLabel(data.tariffFallback)}’s.`
+    : '';
+  const below = data ? (
+    <p className="ecv-clientnote ecv-billnote">
+      Projected: the {bill} bill settles IEX power traded in {tradeMonth}
+      {data.rows.length ? ` (${formatRange(bm.trade.from, bm.trade.to)})` : ''}.
+      {data.repriced ? ` Grid cost is priced at ${monthName(bm.bill)}’s DISCOM ToD tariff.` : ''}{tariffNote}
+    </p>
+  ) : (
+    <p className="ecv-clientnote ecv-billnote">
+      The {bill} bill settles the power consumed in {tradeMonth}. Settled units are what reached the meter after state transmission (STU) and DISCOM wheeling losses.
+    </p>
+  );
 
   return (
     <Shell user={user} page="savings" liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode}>
       {loaded.error && user.permissions.has('manage_dashboards') ? <Notice>{loaded.error}</Notice> : null}
-      {fellBack ? <Notice>No statements for {sel.plant.name} so far this month. Showing {formatRange(period.from, period.to)}, up to its latest statement.</Notice> : null}
+      {fellBack ? <Notice>No UPSLDC energy account for {sel.plant.name} for {monthLabel(addMonths(asked.bill, -1))} yet. Showing the {bill} bill, the latest one loaded.</Notice> : null}
+      {data ? <>
       {!data.rows.length && latest && !fellBack ? (
-        <Notice>No statements for {sel.plant.name} between {formatRange(period.from, period.to)}. Its latest statement is for {formatDate(latest)}. <a className="ecv-link" href={href('/savings', { client: sel.client.client_id, plant: sel.plant.plant_id, from: periodEndingAt(latest).from, to: latest })}>Show that month</a></Notice>
+        <Notice>No statements for {sel.plant.name} in {tradeMonth}, so {bm.partial ? `nothing for the ${bill} bill yet` : `the ${bill} bill has no IEX savings`}. Its latest statement is for {formatDate(latest)}.
+          {latestHref ? <> <a className="ecv-link" href={latestHref}>Show the {monthLabel(latestBill!)} bill</a></> : null}</Notice>
+      ) : null}
+      {data.rows.length && bm.partial ? (
+        <p className="ecv-clientnote">{tradeMonth} isn’t over yet: this shows trades up to {formatDayMonth(bm.trade.to)}, and the bill grows as each day’s statement is final.</p>
+      ) : null}
+      {internal && !data.repriced && data.rows.length ? (
+        <Notice>This database has no app_tod_schedule, so grid costs are ergOS’s own, at the trade month’s tariff, not re-priced at the bill month’s.</Notice>
       ) : null}
       {/* data-quality detail for Joulewise staff; clients get one plain line */}
       {internal && data.totals.impliedDays > 0 ? (
@@ -83,39 +151,28 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
         <p className="ecv-clientnote">Figures marked ≈ ({data.totals.impliedDays + data.totals.estimatedDays} day{data.totals.impliedDays + data.totals.estimatedDays === 1 ? '' : 's'}) are provisional and will update once the day’s statement is final.</p>
       ) : null}
       {!data.rows.length && !latest ? <Notice>No daily savings statements for {sel.plant.name} yet. They appear once they’re final, usually the day after trading.</Notice> : null}
+      </> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
-        clientHref={(c) => href('/savings', { client: c.client_id, ...keepRange })}
-        plantHref={(p) => link(p.plant_id)}
-        controls={
-        <form method="get" action="/savings" className="ecv-period">
-          <input type="hidden" name="client" value={sel.client.client_id} />
-          <input type="hidden" name="plant" value={sel.plant.plant_id} />
-          <div className="eg-seg eg-seg--glass" role="group" aria-label="Period presets">
-            <button type="submit" name="preset" value="this_month" aria-pressed={period.preset === 'this_month'}>This month</button>
-            <button type="submit" name="preset" value="last_month" aria-pressed={period.preset === 'last_month'}>Last month</button>
-            <button type="submit" name="preset" value="last_30" aria-pressed={period.preset === 'last_30'}>Last 30 days</button>
-          </div>
-          <div className="eg-row">
-            <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
-              <input type="date" name="from" defaultValue={period.from} max={today} aria-label="From" /></label>
-            <Icon name="arrow-right" size={15} />
-            <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
-              <input type="date" name="to" defaultValue={period.to} max={today} aria-label="To" /></label>
-            <button className="eg-btn eg-btn--primary" type="submit"><Icon name="bolt" size={16} />Show savings</button>
-          </div>
-          {period.clamped ? <span className="eg-chip eg-chip--warning">Range limited to 366 days</span> : null}
-          {period.to >= today ? <span className="eg-chip eg-chip--warning">Today has no statement until it is locked</span> : null}
-        </form>
-        } />
-      {widgets.length ? (
+        clientHref={(c) => href('/savings', { client: c.client_id, ...keep })}
+        plantHref={(p) => href('/savings', { client: sel.client.client_id, plant: p.plant_id, ...keep })}
+        controls={controls} below={below} sticky={controls} />
+      {data ? (widgets.length ? (
         <WidgetGrid palette={loaded.spec.theme.palette}>
           {widgets.map((w) => (
             <WidgetCell key={w.type} span={w.span} type={w.type}>
-              <SavingsWidgetView w={w} ctx={{ data, plant: sel.plant, period }} />
+              <SavingsWidgetView w={w} ctx={{ data, plant: sel.plant, period: bm.trade, bill: bm.bill, view: bm.view }} />
             </WidgetCell>
           ))}
         </WidgetGrid>
-      ) : <Empty title="No widgets to show" icon="apps">This layout has no widgets your role can see.</Empty>}
+      ) : <Empty title="No widgets to show" icon="apps">This layout has no widgets your role can see.</Empty>)
+      : account.length ? <Settlement rows={account} bill={bm.bill} consumption={bm.trade} plantName={sel.plant.name} inputs={realised} />
+      : (
+        <Empty title={`No UPSLDC energy account for ${tradeMonth}`} icon="receipt">
+          It hasn’t been loaded for {sel.plant.name} yet.
+          {accountBill && accountBill !== bm.bill && accountBill <= current
+            ? <> <a className="ecv-link" href={realisedHref(accountBill)}>Show the {monthLabel(accountBill)} bill</a>, the latest loaded.</> : null}
+        </Empty>
+      )}
     </Shell>
   );
 }
