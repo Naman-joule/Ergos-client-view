@@ -17,6 +17,9 @@ import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
 import { Pagination } from '@/components/ui/Pagination';
 import { IexDayChart, IexProfileChart, IexTrendChart } from '@/components/charts/IexCharts';
+import { MonthPicker } from '@/components/shell/MonthPicker';
+import { monthLabel } from '@/lib/bill-month';
+import { monthChoices } from '@/lib/month-period';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'IEX prices' };
@@ -27,6 +30,7 @@ const at = (b: number | undefined) => (b ? `${blockStart(b)}–${blockEnd(b)}` :
 /** URL parameters that describe the view (kept when paging, dropped when switching view). */
 function viewParams(v: IexView, defaultDay: string): Record<string, string | null> {
   if (v.mode === 'day') return { date: v.from !== defaultDay ? v.from : null };
+  if (v.preset === 'mtd' && v.month && v.month !== defaultDay.slice(0, 7)) return { preset: 'mtd', month: v.month };
   return v.preset ? { preset: v.preset } : { from: v.from, to: v.to };
 }
 
@@ -83,6 +87,11 @@ export default async function IexPricesPage({ searchParams }: { searchParams: Pr
               {modes.map((m) => <a key={m.key} href={m.to} aria-current={current === m.key ? 'true' : undefined} aria-pressed={current === m.key}>{m.label}</a>)}
             </nav>
             {dayPager}
+            {view.mode === 'range' && view.preset === 'mtd' && view.month ? (
+              <MonthPicker month={view.month} options={monthChoices(defaultDay, 24, range.earliest).map((m) => ({
+                month: m, label: monthLabel(m), href: href('/market/prices', { preset: 'mtd', month: m !== defaultDay.slice(0, 7) ? m : null }),
+              }))} />
+            ) : null}
             {view.mode === 'day' && range.latest && range.latest > today && view.from !== range.latest
               ? <a className="eg-btn eg-btn--sm eg-btn--ghost" href={href('/market/prices', { date: range.latest })}>Tomorrow’s DAM</a> : null}
             <form method="get" action="/market/prices" className="eg-row ecv-iexrange" aria-label="Custom date range">

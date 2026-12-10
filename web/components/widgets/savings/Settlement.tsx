@@ -216,21 +216,6 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
         sub={`${plantName} · grid at ${tariffMonth}’s DISCOM ToD tariff (${slotsNote}) · solar and IEX for ${useMonth}`}
         actions={<Chip tone={fp && fp.source !== 'plant' && fp.source !== 'master' ? 'warning' : 'default'}>FPPA {fppa}</Chip>}
         className="ecv-sv-card">
-        <div className="ecv-formula" aria-label="Formula used">
-          <div className="ecv-formula__main">Savings = Final grid cost − Solar cost − IEX cost</div>
-          <div className="ecv-formula__main ecv-formula__line">Final grid cost = Grid cost + ED cost + FPPA cost</div>
-          <dl className="ecv-formula__defs">
-            <div><dt>Base grid ToD consumption</dt><dd>Settled units × 1000 ÷ PF, PF = {POWER_FACTOR}</dd></div>
-            <div><dt>Grid cost</dt><dd>Σ(Base grid ToD consumption × ToD rate)</dd></div>
-            <div><dt>ED cost</dt><dd>Grid cost × ED charge, ED = {ED}</dd></div>
-            <div><dt>FPPA cost</dt><dd>Grid cost × FPPA charge, FPPA = {fppa}</dd></div>
-            <div><dt>FPPA used</dt><dd>{fppa}{fppaSource ? ` · ${fppaSource}` : ''}</dd></div>
-            <div><dt>ToD rate</dt><dd>{tariffMonth} DISCOM tariff, on {slotsNote}</dd></div>
-            <div><dt>Solar cost</dt><dd>₹{SOLAR_RATE} × [Intra-state (B) × (1 − {STU}) × (1 − {WHEEL})]</dd></div>
-            <div><dt>IEX cost</dt><dd>IEX landed cost for {useMonth}, as on the Billing page</dd></div>
-          </dl>
-        </div>
-
         {sv.finalGridCostRs && sv.savingsRs != null ? (
           <div className="ecv-split">
             <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
@@ -325,6 +310,18 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
         {fp && (fp.source === 'plant-earlier' || fp.source === 'none')
           ? <p className="ecv-footnote ecv-muted">No FPPA is published for {tariffMonth} in the tariff data, so the grid uses {fppa}{fp.source === 'plant-earlier' ? `, carried from ${fppaFrom}’s tariff data` : ''}. The savings will change when {tariffMonth}’s FPPA is added.</p> : null}
         {tariffFrom ? <p className="ecv-footnote ecv-muted">{tariffMonth}’s DISCOM tariff isn’t in yet, so the grid is priced at {tariffFrom}’s.</p> : null}
+
+        <details className="ecv-howcalc ecv-sv-howcalc">
+          <summary>Savings = final grid cost − solar cost − IEX cost.<span>How each figure is worked out</span></summary>
+          <dl className="ecv-sv-defs">
+            <div><dt>Final grid cost</dt><dd>Grid cost + ED cost + FPPA cost</dd></div>
+            <div><dt>Grid cost</dt><dd>Each ToD period’s base consumption (settled units × 1000 ÷ PF {POWER_FACTOR}) × its {tariffMonth} ToD rate, on {slotsNote}</dd></div>
+            <div><dt>ED cost</dt><dd>Grid cost × {ED} electricity duty</dd></div>
+            <div><dt>FPPA cost</dt><dd>Grid cost × {fppa}{fppaSource ? ` (${fppaSource})` : ''}</dd></div>
+            <div><dt>Solar cost</dt><dd>₹{SOLAR_RATE} × intra-state units (B) after {STU} STU and {WHEEL} wheeling losses</dd></div>
+            <div><dt>IEX cost</dt><dd>{useMonth}’s IEX landed cost, as on the Billing page</dd></div>
+          </dl>
+        </details>
 
         <h4 className="ecv-sv-sub">Grid cost by time of day</h4>
         <div className="ecv-table-wrap ecv-settle-table">

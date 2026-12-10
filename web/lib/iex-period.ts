@@ -1,5 +1,7 @@
 // IEX prices page: which days to show and which page of the block table. Pure, so node:test can cover it.
-// No imports, so the node:test suite can load it directly.
+// Its one import is pure too, so the node:test suite can load it directly.
+import { monthToDate } from './month-period.ts';
+
 const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 export const IEX_MAX_DAYS = 366;
@@ -7,7 +9,7 @@ export const PAGE_SIZES = [24, 48, 96, 200] as const;
 export type IexPreset = 'last7' | 'last30' | 'mtd';
 export type IexView =
   | { mode: 'day'; from: string; to: string; preset: null; clamped: false }
-  | { mode: 'range'; from: string; to: string; preset: IexPreset | null; clamped: boolean };
+  | { mode: 'range'; from: string; to: string; preset: IexPreset | null; clamped: boolean; /** Month to date's 'YYYY-MM' */ month?: string };
 
 const isYmd = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const one = (v: unknown) => (Array.isArray(v) ? v[0] : v);
@@ -18,13 +20,13 @@ const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.par
  * `max` is the last selectable day (today, or tomorrow once its DAM is published). A range ends no later than
  * max, starts no later than it ends, and spans at most IEX_MAX_DAYS days.
  */
-export function resolveIexView(sp: { date?: unknown; from?: unknown; to?: unknown; preset?: unknown },
+export function resolveIexView(sp: { date?: unknown; from?: unknown; to?: unknown; preset?: unknown; month?: unknown },
   defaultDay: string, max: string): IexView {
   const preset = one(sp.preset);
   const end = defaultDay;            // presets end on the default day (today, or the latest day with prices)
   if (preset === 'last7') return { mode: 'range', from: addDays(end, -6), to: end, preset, clamped: false };
   if (preset === 'last30') return { mode: 'range', from: addDays(end, -29), to: end, preset, clamped: false };
-  if (preset === 'mtd') return { mode: 'range', from: `${end.slice(0, 8)}01`, to: end, preset, clamped: false };
+  if (preset === 'mtd') { const m = monthToDate(one(sp.month), end); return { mode: 'range', from: m.from, to: m.to, preset, clamped: false, month: m.month }; }
   const f = one(sp.from), t = one(sp.to);
   if (isYmd(f) || isYmd(t)) {
     let to = isYmd(t) ? t : end;

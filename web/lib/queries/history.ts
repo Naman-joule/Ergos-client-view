@@ -7,6 +7,7 @@ import { allocate, SUPPLY_LAYERS } from '../supply';
 import { billDay, billTotal, type BillDay } from '../bill';
 import { rangeRunStats, type RunStats, type TodInput } from '../tod';
 import { meterShift, normaliseTod, todSchedule } from './today';
+import { monthToDate } from '../month-period';
 
 // History: a plant's energy supply over a date range. Per day and 15-minute block it applies exactly the
 // same rules as Today (lib/supply.ts: IEX first, then solar, banking, grid), then returns daily totals, the
@@ -16,16 +17,20 @@ export const HISTORY_MAX_DAYS = 92;
 export const BLOCK_SERIES_MAX_DAYS = 7;          // up to this many days, the timeline shows every block
 
 export type HistoryPreset = 'mtd' | 'last7';
-export interface HistoryPeriod { from: string; to: string; preset: HistoryPreset | null; clamped: boolean }
+export interface HistoryPeriod {
+  from: string; to: string; preset: HistoryPreset | null; clamped: boolean;
+  /** 'YYYY-MM' for Month to date: the current month runs to today, an earlier one is shown whole */
+  month?: string;
+}
 
 const isYmd = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const one = (v: unknown) => (Array.isArray(v) ? v[0] : v);
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
-/** Range from the URL: ?preset=mtd|last7, or ?from=&to= (custom). Default: last 7 days. Never after today. */
-export function resolveHistoryPeriod(p: { preset?: unknown; from?: unknown; to?: unknown }, today = istToday()): HistoryPeriod {
+/** Range from the URL: ?preset=mtd (&month=YYYY-MM)|last7, or ?from=&to= (custom). Default: last 7 days. Never after today. */
+export function resolveHistoryPeriod(p: { preset?: unknown; from?: unknown; to?: unknown; month?: unknown }, today = istToday()): HistoryPeriod {
   const preset = one(p.preset);
-  if (preset === 'mtd') return { from: `${today.slice(0, 8)}01`, to: today, preset: 'mtd', clamped: false };
+  if (preset === 'mtd') { const m = monthToDate(one(p.month), today); return { from: m.from, to: m.to, preset: 'mtd', clamped: false, month: m.month }; }
   const f = one(p.from), t = one(p.to);
   if (preset !== 'last7' && (isYmd(f) || isYmd(t))) {
     let to = isYmd(t) ? t : today;

@@ -14,6 +14,9 @@ import { href, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
 import { EnergyModes } from '@/components/shell/EnergyTime';
+import { MonthPicker } from '@/components/shell/MonthPicker';
+import { monthChoices } from '@/lib/month-period';
+import { monthLabel } from '@/lib/bill-month';
 import { WidgetCell, WidgetGrid } from '@/components/widgets/WidgetGrid';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
@@ -49,7 +52,11 @@ export async function RangeView({ sp }: { sp: SP }) {
   const { sel, loaded, data } = view;
   const t = data.totals;
   const range = formatRange(period.from, period.to);
-  const keep: Record<string, string> = period.preset ? { preset: period.preset } : { from: period.from, to: period.to };
+  // Month to date keeps its month (only when it isn't the current one, so the plain link stays the default)
+  const pastMonth = period.month && period.month !== today.slice(0, 7) ? period.month : null;
+  const keep: Record<string, string> = period.preset
+    ? { preset: period.preset, ...(pastMonth ? { month: pastMonth } : {}) }
+    : { from: period.from, to: period.to };
   const nDays = daysBetween(period.from, period.to);
 
   // daily table, newest first
@@ -69,14 +76,21 @@ export async function RangeView({ sp }: { sp: SP }) {
             <input type="hidden" name="plant" value={sel.plant.plant_id} />
             <EnergyModes client={sel.client.client_id} plant={sel.plant.plant_id}
               mode={period.preset === 'mtd' ? 'mtd' : period.preset === 'last7' ? 'last7' : 'custom'} date={period.to} today={today} />
-            <div className="eg-row">
-              <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
-                <input type="date" name="from" defaultValue={period.from} max={today} aria-label="From" /></label>
-              <Icon name="arrow-right" size={15} />
-              <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
-                <input type="date" name="to" defaultValue={period.to} max={today} aria-label="To" /></label>
-              <button className="eg-btn eg-btn--primary" type="submit"><Icon name="bars" size={16} />Show range</button>
-            </div>
+            {period.preset === 'mtd' && period.month ? (
+              <MonthPicker month={period.month} options={monthChoices(today).map((m) => ({
+                month: m, label: monthLabel(m),
+                href: href('/energy', { client: sel.client.client_id, plant: sel.plant.plant_id, preset: 'mtd', month: m !== today.slice(0, 7) ? m : null }),
+              }))} />
+            ) : (
+              <div className="eg-row">
+                <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
+                  <input type="date" name="from" defaultValue={period.from} max={today} aria-label="From" /></label>
+                <Icon name="arrow-right" size={15} />
+                <label className="eg-input ecv-date"><Icon name="calendar" size={16} />
+                  <input type="date" name="to" defaultValue={period.to} max={today} aria-label="To" /></label>
+                <button className="eg-btn eg-btn--primary" type="submit"><Icon name="bars" size={16} />Show range</button>
+              </div>
+            )}
           </form>
         } />
 

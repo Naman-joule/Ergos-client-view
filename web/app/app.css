@@ -3729,3 +3729,41 @@ body {
   .ecv-card { padding: var(--space-3) var(--space-4); }
 }
 .eg-stat__spark { height: 26px; margin: 4px -2px 2px; }
+
+/* Month to date: ‹ [month ▾] › */
+.ecv-monthpick { gap: 6px; flex-wrap: nowrap; }
+.ecv-monthpick__select { position: relative; padding-right: 10px; }
+.ecv-monthpick__select select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 18px 0 0;
+  margin-right: -14px;
+  cursor: pointer;
+  min-width: 128px;
+}
+.ecv-monthpick__select select:focus-visible { outline: none; }
+.ecv-monthpick__select:focus-within { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+.ecv-monthpick__select select option { background: var(--surface-2); color: var(--ink); }
+.ecv-monthpick__select > svg:last-child { pointer-events: none; color: var(--ink-muted); }
+
+/* Realised: the formulas sit in a closed "How each figure is worked out", not an always-open box */
+.ecv-sv-howcalc { margin-top: var(--space-3); }
+.ecv-sv-defs {
+  margin: 10px 0 2px;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 18px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.ecv-sv-defs > div { display: contents; }
+.ecv-sv-defs dt { color: var(--ink-muted); white-space: nowrap; }
+.ecv-sv-defs dd { margin: 0; color: var(--ink); }
+@media (max-width: 599px) {
+  .ecv-sv-defs { grid-template-columns: 1fr; gap: 2px; }
+  .ecv-sv-defs dd { margin-bottom: 6px; }
+}
