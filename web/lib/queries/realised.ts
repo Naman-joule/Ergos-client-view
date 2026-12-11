@@ -1,19 +1,39 @@
 import 'server-only';
 import type { Query } from '../db';
 import { buyRows } from './exchange';
+import { STATEMENT_OF_PLANT } from './statement';
 import { loadHistory } from './history';
 import { summarise } from './billing';
 import { istToday } from '../time';
-import { fppaOverride, isWinterMonth, toWinterSlots } from '../settled';
+import { fppaOverride, isWinterMonth, powerFactor, toWinterSlots } from '../settled';
 
 // What Realised savings needs for a bill's consumption (open-access) month besides UPSLDC's energy account:
 //   - the DISCOM ToD tariff for that month, per 15-minute block (energy rate before duty, FPPCA %), from
 //     app_bill_tariff, the same rows the Billing page prices with;
 //   - the month's IEX cost, volume and solar from the Billing page's own figures (loadHistory → summarise), so
 //     the two pages agree;
-//   - the month's IEX trades: cleared volume and volume-weighted market clearing price.
+//   - the month's IEX trades: cleared volume and volume-weighted market clearing price;
+//   - the month's IEX cost, day by day, from the first of:
+//       1. the IEX Daily Obligation Reports uploaded for the plant (iex_obligation_amount, read from the PDFs:
+//          every market's report for the day, their Totals = energy + CTU + STU + distribution + NLDC/SLDC
+//          scheduling + IEX fees + GST);
+//       2. ergOS's daily obligation statement (iex_tod_daily_obligation.iex_total_cost, the same parts; its CSS is a
+//          separate column and not part of it);
+//       3. the day's trades at their landed cost (no CSS either).
+//     CSS is added in realisedSavings, on UPSLDC's settled inter-state units.
 
 export interface TariffBlock { block: number; tod: string | null; baseRate: number | null; fppcaPct: number }
+
+export interface ObligationParts {
+  energy: number; ctu: number; stu: number; distribution: number;
+  /** NLDC application + NLDC and SLDC scheduling and operating + any other charges */
+  scheduling: number;
+  fees: number; gst: number;
+  /** the obligation report's total (₹, no CSS) */
+  total: number;
+}
+
+export type ObligationSource = 'report' | 'statement';
 
 export interface RealisedInputs {
   month: string;                                 // 'YYYY-MM', the open-access month (IEX, solar)
@@ -23,6 +43,8 @@ export interface RealisedInputs {
   tariffFrom: string | null;
   /** the tariff was re-laid on the winter ToD slots (September to March) */
   winterSlots: boolean;
+  /** power factor for the open-access month (lib/settled.ts powerFactor) */
+  powerFactor: number;
   /** where app_bill_tariff's FPPCA % for the month came from, following its own order */
   fppa: {
     pct: number;
@@ -42,6 +64,20 @@ export interface RealisedInputs {
     solarKwh: number; solarUsedKwh: number; solarSurplusKwh: number;
   };
   trades: { clearedKwh: number; avgMcp: number | null; days: number; from: string | null; to: string | null };
+  /** the OA month's IEX cost from the obligation reports */
+  obligation: {
+    costRs: number;                              // reports + statements + trade-priced days, before CSS
+    reportRs: number;                            // Σ total of the days priced from a report or statement
+    reportDays: number;                          // days priced from a report or statement
+    uploadedDays: number;                        // of those, days with an uploaded IEX report
+    reportKwh: number;                           // traded / cleared kWh on those days
+    /** their total, by charge (₹) */
+    parts: ObligationParts;
+    /** each day priced from an uploaded report or ergOS's statement */
+    days: ({ date: string; kwh: number; source: ObligationSource; markets: string | null } & ObligationParts)[];
+    /** trade days with neither, priced at their trades' landed cost (no CSS) */
+    missing: { date: string; kwh: number; costRs: number }[];
+  };
 }
 
 const lastDay = (month: string) => {
@@ -74,6 +110,59 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
        FROM ${buyRows('b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date')} t
       WHERE coalesce(t.cleared, 0) > 0`, [plantId, from, to]);
 
+  // IEX cost by day: uploaded IEX reports, else ergOS's statement (one per day, the plant's own before a portfolio's,
+  // as Savings and Billing pick them), else the trades' landed cost
+  const [{ uploads }] = await q<{ uploads: boolean }>(`SELECT to_regclass('public.iex_obligation_amount') IS NOT NULL AS uploads`);
+  const [dors, stmts, tradeDays] = await Promise.all([
+    uploads ? q<{ d: string; markets: string; kwh: number | null; energy: number; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; gst: number; total: number }>(`
+      SELECT to_char(delivery_date, 'YYYY-MM-DD') AS d, string_agg(market, ' + ' ORDER BY market) AS markets,
+             (sum(traded_mwh) * 1000)::float8 AS kwh, sum(energy_rs)::float8 AS energy, sum(ctu_rs)::float8 AS ctu,
+             sum(stu_rs)::float8 AS stu, sum(distribution_rs)::float8 AS distribution,
+             sum(nldc_application_rs + nldc_scheduling_rs + sldc_rs + other_rs)::float8 AS scheduling,
+             sum(fees_rs)::float8 AS fees, sum(gst_rs)::float8 AS gst, sum(total_rs)::float8 AS total
+        FROM iex_obligation_amount
+       WHERE plant_id = $1 AND delivery_date BETWEEN $2::date AND $3::date
+       GROUP BY delivery_date`, [plantId, from, to]) : Promise.resolve([]),
+    q<{ d: string; kwh: number | null; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; igst: number; css: number; total: number }>(`
+      SELECT DISTINCT ON (o.trade_date) to_char(o.trade_date, 'YYYY-MM-DD') AS d, o.volume_cleared_kwh::float8 AS kwh,
+             coalesce(o.ctu_transmission_charges, 0)::float8 AS ctu, coalesce(o.stu_transmission_charges, 0)::float8 AS stu,
+             coalesce(o.distribution_charges, 0)::float8 AS distribution,
+             (coalesce(o.nldc_application_fees, 0) + coalesce(o.nldc_scheduling_buy, 0) + coalesce(o.sldc_scheduling_charges, 0))::float8 AS scheduling,
+             coalesce(o.fees, 0)::float8 AS fees, coalesce(o.igst, 0)::float8 AS igst, coalesce(o.css, 0)::float8 AS css,
+             o.iex_total_cost::float8 AS total
+        FROM iex_tod_daily_obligation o
+       WHERE ${STATEMENT_OF_PLANT} AND o.trade_date BETWEEN $3::date AND $4::date AND coalesce(o.iex_total_cost, 0) > 0
+       ORDER BY o.trade_date, (o.plant_id IS NULL), o.id DESC`, [plantId, '', from, to]),
+    q<{ d: string; kwh: number; landed: number }>(
+      `SELECT to_char(b.date, 'YYYY-MM-DD') AS d, sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250))::float8 AS kwh,
+              sum(coalesce(b.landed_cost, coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) * b.landed_cost_rs_per_kwh))::float8 AS landed
+         FROM trading_result_block b
+        WHERE upper(b.type_) = 'BUY' AND b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date
+          AND coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250, 0) > 0
+        GROUP BY 1 ORDER BY 1`, [plantId, from, to]),
+  ]);
+  const fromReports = new Set(dors.map((r) => r.d));
+  const days: RealisedInputs['obligation']['days'] = [
+    ...dors.map((r) => ({ date: r.d, kwh: r.kwh ?? 0, source: 'report' as const, markets: r.markets, energy: r.energy, ctu: r.ctu, stu: r.stu,
+      distribution: r.distribution, scheduling: r.scheduling, fees: r.fees, gst: r.gst, total: r.total })),
+    // ergOS leaves its energy column blank on some days: it is the total less the charges
+    ...stmts.filter((r) => !fromReports.has(r.d)).map((r) => ({ date: r.d, kwh: r.kwh ?? 0, source: 'statement' as const, markets: null,
+      energy: r.total - (r.ctu + r.stu + r.distribution + r.scheduling + r.fees + r.igst), ctu: r.ctu, stu: r.stu,
+      distribution: r.distribution, scheduling: r.scheduling, fees: r.fees, gst: r.igst, total: r.total })),
+  ].sort((x, y) => x.date.localeCompare(y.date));
+  const parts: ObligationParts = { energy: 0, ctu: 0, stu: 0, distribution: 0, scheduling: 0, fees: 0, gst: 0, total: 0 };
+  for (const d of days) for (const k of Object.keys(parts) as (keyof ObligationParts)[]) parts[k] += d[k];
+  const reported = new Set(days.map((r) => r.date));
+  const missing = tradeDays.filter((r) => !reported.has(r.d))
+    .map((r) => ({ date: r.d, kwh: r.kwh, costRs: r.landed }));
+  const costRs = parts.total + missing.reduce((a, r) => a + r.costRs, 0);
+  const obligation: RealisedInputs['obligation'] = {
+    costRs,
+    reportRs: parts.total, reportDays: days.length, uploadedDays: dors.length,
+    reportKwh: days.reduce((a, r) => a + r.kwh, 0),
+    parts, days, missing,
+  };
+
   // FPPCA % source, in app_bill_tariff's order (migration 008): the plant's own row for the month > a non-zero
   // master FPPCA for its DISCOM and category > the plant's own row from up to 3 months earlier > 0.
   // The app role can't read master_grid_discom_tariff (only app_bill_tariff, SECURITY DEFINER, can), so a non-zero
@@ -95,6 +184,7 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
             AND make_date(s.year, s.month, 1) < make_date($2, $3, 1)
           ORDER BY s.year DESC, s.month DESC LIMIT 1) e ON true`, [plantId, ty, tm]);
   const fppaPct = tariffRows.find((r) => r.base_rate != null)?.fppca_pct ?? 0;
+  const [stateRow] = await q<{ state: string | null }>('SELECT state FROM plant WHERE plant_id = $1', [plantId]);
   const override = fppaOverride(f?.discom ?? null, tariffMonth);
   const fppa: RealisedInputs['fppa'] = override != null ? { pct: override, source: 'override', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: fppaPct }
     : f?.own != null ? { pct: fppaPct, source: 'plant', from: tariffMonth, tariffName: f.name, tariffPct: null }
@@ -110,6 +200,7 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
     month,
     tariff: winterSlots ? toWinterSlots(blocks) : blocks,
     winterSlots, fppa,
+    powerFactor: powerFactor(stateRow?.state ?? null, month),
     tariffMonth,
     tariffFrom: srcMonth && srcMonth !== tariffMonth ? srcMonth : null,
     billing: {
@@ -117,6 +208,7 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
       exchangeCostRs: s.exchangeCostRs, exchangeKwh: s.exchangeKwh, exchangeRate: s.exchangeRate,
       solarKwh: s.solarKwh, solarUsedKwh, solarSurplusKwh: s.solarSurplusKwh,
     },
+    obligation,
     trades: { clearedKwh: t?.cleared ?? 0, avgMcp: t?.mcp ?? null, days: t?.days ?? 0, from: t?.first ?? null, to: t?.last ?? null },
   };
 }

@@ -92,3 +92,37 @@ test('PDF magic bytes', () => {
   assert.ok(looksLikePdf(new TextEncoder().encode('%PDF-1.7\n...')));
   assert.ok(!looksLikePdf(new TextEncoder().encode('<html>')));
 });
+
+// Haldiram A65, RTM, 5 Oct 2026: page 1 and the end of page 2, one printed line per entry
+const AMOUNT_LINES = [
+  'DAILY OBLIGATION SUMMARY REPORT', 'Delivery Date  :  5-Oct-26',
+  'Funds Payin(-) / Payout(+)  -8,495.73', 'Charges',
+  '> NLDC Application Fees  -6.02', '> CTU Transmission Charges  -1,360.73',
+  '> NLDC Scheduling & Operating Charges - Buy  -2.80*', '> NLDC Scheduling & Operating Charges - Sell  0.00*',
+  '> STU Transmission Charges  -859.47', '> Distribution Charges  -2,604.40', '> Any other Charges  0.00',
+  '> SLDC Scheduling and Operating Charges  -1,500.00', '> ALDC Scheduling and Operating Charges  0.00',
+  'Fees  -55.90', '> IGST  -10.06', '> SGST  0.00', '> CGST  0.00', '> UTGST  0.00', 'Total  -14,895.11',
+  '- NLDC Application Fee = ` 5,000.00 / (No of Successful Portfolios - 831).',
+  '11:45 - 12:00  0.50  3,012.08  -376.51  23:45 - 24:00  0.00  10,000.00  0.00',
+  'Total Trade (Buy + Sell) MWh  2.7950  -8,495.73',
+];
+
+test('parseObligationAmounts reads each charge and the total, as costs', async () => {
+  const { parseObligationAmounts } = await import('../lib/obligation.ts');
+  const a = parseObligationAmounts(AMOUNT_LINES);
+  assert.ok(!('error' in a));
+  assert.equal(a.energy, 8495.73);
+  assert.equal(a.ctu, 1360.73);
+  assert.equal(a.nldcScheduling, 2.8);
+  assert.equal(a.sldc, 1500);
+  assert.equal(a.gst, 10.06);
+  assert.equal(a.total, 14895.11);
+  assert.equal(a.tradedMwh, 2.795);
+});
+
+test('parseObligationAmounts refuses a report whose charges do not add up to its total', async () => {
+  const { parseObligationAmounts } = await import('../lib/obligation.ts');
+  const a = parseObligationAmounts(AMOUNT_LINES.map((l) => (l.startsWith('Total  ') ? 'Total  -15,000.00' : l)));
+  assert.ok('error' in a);
+  assert.ok('error' in parseObligationAmounts(['Charges', 'Fees  -55.90']));
+});

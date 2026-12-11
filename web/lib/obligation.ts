@@ -126,3 +126,82 @@ export function isUnderRoot(p: string, env: NodeJS.ProcessEnv = process.env): bo
 }
 
 export const looksLikePdf = (b: Uint8Array) => b.length > 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d;   // %PDF-
+
+// ---- the amounts on a report
+
+/** What a report says was paid, in ₹ as costs (IEX's pay-in, negative on the report, as a positive figure). */
+export interface ObligationAmounts {
+  energy: number;            // Funds Payin(-) / Payout(+): the energy bought (a net payout comes out negative)
+  nldcApplication: number;
+  ctu: number;
+  nldcScheduling: number;    // NLDC Scheduling & Operating Charges, buy + sell
+  stu: number;
+  distribution: number;
+  other: number;             // Any other Charges
+  sldc: number;              // SLDC (+ ALDC) Scheduling and Operating Charges
+  fees: number;              // IEX fees
+  gst: number;               // IGST + SGST + CGST + UTGST
+  total: number;             // the report's Total
+  tradedMwh: number | null;  // page 2: Total Trade (Buy + Sell) MWh
+}
+
+const AMOUNT_LABELS: [RegExp, keyof ObligationAmounts][] = [
+  [/^Funds\s+Payin/i, 'energy'],
+  [/NLDC\s+Application\s+Fees/i, 'nldcApplication'],
+  [/CTU\s+Transmission\s+Charges/i, 'ctu'],
+  [/NLDC\s+Scheduling\s+&\s+Operating\s+Charges/i, 'nldcScheduling'],
+  [/STU\s+Transmission\s+Charges/i, 'stu'],
+  [/Distribution\s+Charges/i, 'distribution'],
+  [/Any\s+other\s+Charges/i, 'other'],
+  [/[SA]LDC\s+Scheduling\s+and\s+Operating\s+Charges/i, 'sldc'],
+  [/^Fees$/i, 'fees'],
+  [/^>?\s*[ISCU]{1,2}T?GST$/i, 'gst'],
+  [/^Total$/i, 'total'],
+];
+
+const money = (s: string) => Number(s.replace(/,/g, ''));
+
+/**
+ * The amounts on a report, from its text laid out one printed line per entry ("> CTU Transmission Charges  -1,360.73"),
+ * page 1 then page 2 (see obligationLines in obligation-pdf.ts). Checks that the charges add up to the report's Total.
+ */
+export function parseObligationAmounts(lines: string[]): ObligationAmounts | { error: string } {
+  const a: ObligationAmounts = { energy: 0, nldcApplication: 0, ctu: 0, nldcScheduling: 0, stu: 0, distribution: 0, other: 0, sldc: 0, fees: 0, gst: 0, total: 0, tradedMwh: null };
+  const seen = new Set<keyof ObligationAmounts>();
+  for (const raw of lines) {
+    const line = raw.replace(/\s+/g, ' ').trim();
+    const traded = /^Total\s+Trade\s*\(Buy\s*\+\s*Sell\)\s*MWh\s+(-?[\d,]+(?:\.\d+)?)/i.exec(line);
+    if (traded) { a.tradedMwh = money(traded[1]!); continue; }
+    const m = /^(?:>\s*)?(.+?)\s+(-?[\d,]+\.\d{2})\*?$/.exec(line);
+    if (!m) continue;
+    const label = m[1]!.trim();
+    const hit = AMOUNT_LABELS.find(([re]) => re.test(label));
+    if (!hit) continue;
+    const key = hit[1];
+    if (key === 'total' && seen.has('total')) continue;      // page 1's Total only
+    a[key] = (a[key] as number) - money(m[2]!);              // the report shows pay-ins as negatives
+    seen.add(key);
+  }
+  if (!seen.has('total') || !seen.has('energy')) return { error: 'Could not read the funds pay-in and total from the report.' };
+  const parts = a.energy + a.nldcApplication + a.ctu + a.nldcScheduling + a.stu + a.distribution + a.other + a.sldc + a.fees + a.gst;
+  if (Math.abs(parts - a.total) > 0.05) return { error: `The report’s charges add up to ${parts.toFixed(2)}, not its total ${a.total.toFixed(2)}.` };
+  return a;
+}
+
+/** Upsert one report's amounts into iex_obligation_amount; params from obligationAmountParams. */
+export const OBLIGATION_AMOUNT_UPSERT = `
+  INSERT INTO iex_obligation_amount
+    (report_id, plant_id, market, delivery_date, energy_rs, nldc_application_rs, ctu_rs, nldc_scheduling_rs, stu_rs,
+     distribution_rs, other_rs, sldc_rs, fees_rs, gst_rs, total_rs, traded_mwh, read_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now())
+  ON CONFLICT (report_id) DO UPDATE SET
+    plant_id = EXCLUDED.plant_id, market = EXCLUDED.market, delivery_date = EXCLUDED.delivery_date,
+    energy_rs = EXCLUDED.energy_rs, nldc_application_rs = EXCLUDED.nldc_application_rs, ctu_rs = EXCLUDED.ctu_rs,
+    nldc_scheduling_rs = EXCLUDED.nldc_scheduling_rs, stu_rs = EXCLUDED.stu_rs, distribution_rs = EXCLUDED.distribution_rs,
+    other_rs = EXCLUDED.other_rs, sldc_rs = EXCLUDED.sldc_rs, fees_rs = EXCLUDED.fees_rs, gst_rs = EXCLUDED.gst_rs,
+    total_rs = EXCLUDED.total_rs, traded_mwh = EXCLUDED.traded_mwh, read_at = now()`;
+
+export const obligationAmountParams = (reportId: number, plantId: number, market: string, deliveryDate: string, a: ObligationAmounts) => [
+  reportId, plantId, market, deliveryDate, a.energy, a.nldcApplication, a.ctu, a.nldcScheduling, a.stu,
+  a.distribution, a.other, a.sldc, a.fees, a.gst, a.total, a.tradedMwh,
+];

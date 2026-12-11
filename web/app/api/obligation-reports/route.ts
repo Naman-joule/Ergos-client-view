@@ -1,7 +1,7 @@
 import { currentUser } from '@/lib/auth';
 import { withUser, withUserWrite } from '@/lib/db';
-import { MAX_OBLIGATION_BYTES, isObligationMarket, looksLikePdf, obligationPath } from '@/lib/obligation';
-import { readObligationPdf } from '@/lib/obligation-pdf';
+import { MAX_OBLIGATION_BYTES, OBLIGATION_AMOUNT_UPSERT, isObligationMarket, looksLikePdf, obligationAmountParams, obligationPath } from '@/lib/obligation';
+import { readObligationAmounts, readObligationPdf } from '@/lib/obligation-pdf';
 import { obligationFtpConfigured, putObligationFile } from '@/lib/obligation-ftp';
 
 export const runtime = 'nodejs';
@@ -87,15 +87,27 @@ export async function POST(req: Request) {
     return fail(502, 'The report server could not store the file. Try again in a minute.', info);
   }
 
-  await withUserWrite(user.id, (q) => q(
+  // the report's amounts (energy, charges, total) for Realised savings; a report they can't be read from still files
+  const amounts = await readObligationAmounts(data);
+  if ('error' in amounts) console.error('obligation: amounts not read:', amounts.error);
+
+  await withUserWrite(user.id, async (q) => {
+    const [row] = await q<{ id: number }>(
     `INSERT INTO iex_obligation_report
        (plant_id, market, delivery_date, trading_date, portfolio_code, portfolio_name, file_path, original_name, size_bytes, uploaded_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, app_user_id())
      ON CONFLICT (plant_id, market, delivery_date) DO UPDATE SET
        trading_date = EXCLUDED.trading_date, portfolio_code = EXCLUDED.portfolio_code, portfolio_name = EXCLUDED.portfolio_name,
        file_path = EXCLUDED.file_path, original_name = EXCLUDED.original_name, size_bytes = EXCLUDED.size_bytes,
-       uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`,
-    [plantId, market, parsed.deliveryDate, parsed.tradingDate, parsed.portfolioCode, parsed.portfolioName, target, name, data.byteLength]));
+       uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()
+     RETURNING id`,
+    [plantId, market, parsed.deliveryDate, parsed.tradingDate, parsed.portfolioCode, parsed.portfolioName, target, name, data.byteLength]);
+    if (row && !('error' in amounts)) {
+      // before migration 014 the table isn't there: keep the upload, skip the amounts
+      const [{ ready }] = await q<{ ready: boolean }>(`SELECT to_regclass('public.iex_obligation_amount') IS NOT NULL AS ready`);
+      if (ready) await q(OBLIGATION_AMOUNT_UPSERT, obligationAmountParams(row.id, plantId, market, parsed.deliveryDate, amounts));
+    }
+  });
 
-  return json(200, { ok: true, replaced: Boolean(check.existing), ...info });
+  return json(200, { ok: true, replaced: Boolean(check.existing), ...info, totalRs: 'error' in amounts ? null : amounts.total });
 }

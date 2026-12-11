@@ -24,6 +24,15 @@ export async function latestEnergyAccountMonth(q: Query, plantId: number): Promi
   return rows[0]?.ym ?? null;
 }
 
+/** The first month ('YYYY-MM') with a UPSLDC energy account for the plant, or null. */
+export async function earliestEnergyAccountMonth(q: Query, plantId: number): Promise<string | null> {
+  const [{ ok }] = await q<{ ok: boolean }>(`SELECT to_regclass('public.upsldc_energy_account') IS NOT NULL AS ok`);
+  if (!ok) return null;
+  const rows = await q<{ ym: string | null }>(
+    `SELECT min(to_char(make_date(year, month, 1), 'YYYY-MM')) AS ym FROM upsldc_energy_account WHERE plant_id = $1`, [plantId]);
+  return rows[0]?.ym ?? null;
+}
+
 /** The plant's UPSLDC energy account rows for one month, in page order; [] when none is loaded (or no table yet). */
 export async function loadEnergyAccount(q: Query, plantId: number, year: number, month: number): Promise<EnergyAccountRow[]> {
   const [{ ok }] = await q<{ ok: boolean }>(`SELECT to_regclass('public.upsldc_energy_account') IS NOT NULL AS ok`);

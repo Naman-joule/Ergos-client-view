@@ -3437,10 +3437,13 @@ body {
   outline-offset: 2px;
 }
 .ecv-info__tip {
-  display: none;
-  position: absolute;
-  z-index: 40;
-  width: 320px;
+  position: fixed;              /* placed by InfoTip against the screen, so no scroll box or card clips it */
+  z-index: 1000;
+  display: grid;
+  gap: 8px;
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 14px 16px;
   border-radius: 14px;
@@ -3451,17 +3454,32 @@ body {
   font: 400 13px/20px var(--font-sans);
   text-align: left;
   white-space: normal;
+  letter-spacing: 0;
+  text-transform: none;
 }
-.ecv-info:hover .ecv-info__tip,
-.ecv-info:focus-within .ecv-info__tip { display: grid; gap: 8px; }
-.ecv-info__tip--down { top: calc(100% + 10px); right: -12px; }
-.ecv-info__tip--down-left { top: calc(100% + 10px); left: -12px; }
-.ecv-info__tip--side { top: 50%; right: calc(100% + 10px); transform: translateY(-50%); }
-.ecv-info__tip--side-up { bottom: -14px; right: calc(100% + 10px); }
+/* the pointer toward the button */
+.ecv-info__tip::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: calc(var(--arrow, 50%) - 6px);
+  width: 10px;
+  height: 10px;
+  background: var(--surface-2);
+  border-left: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line-strong);
+  transform: rotate(45deg);
+}
+.ecv-info__tip.is-above::before {
+  top: auto;
+  bottom: -6px;
+  transform: rotate(225deg);
+}
 .ecv-info__tip b { font-weight: 600; font-size: 14px; }
 .ecv-info__mono {
   font: 400 12px/20px var(--font-mono);
-  white-space: nowrap;
+  white-space: normal;          /* long workings wrap at spaces inside the popover rather than run past it */
+  overflow-wrap: break-word;
 }
 .ecv-info__note { color: var(--ink-muted); }
 /* the design system's tiles clip their content; a tile's ⓘ formula must spill over the tile below it */
@@ -3767,3 +3785,72 @@ body {
   .ecv-sv-defs { grid-template-columns: 1fr; gap: 2px; }
   .ecv-sv-defs dd { margin-bottom: 6px; }
 }
+
+/* ---------------------------------------------------------------- tables: bold, centred headers; scroll on small screens
+   Headers are bold and centred in the middle of their cell, and the figures under them are centred too, so each column
+   lines up. The first column (dates, slots, names) stays left-aligned, its header with it. Every table sits in a
+   .ecv-table-wrap that scrolls sideways when the screen is narrower than the table. */
+.ecv-table thead th,
+.ecv-table tfoot th {
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+  vertical-align: middle;
+}
+.ecv-table td.num,
+.ecv-table th.num,
+.ecv-table td {
+  text-align: center;
+}
+.ecv-table thead th:first-child,
+.ecv-table tbody td:first-child,
+.ecv-table tbody th:first-child,
+.ecv-table tfoot td:first-child,
+.ecv-table tfoot th:first-child {
+  text-align: left;
+}
+.ecv-table thead th small,
+.ecv-table .num small {
+  font-weight: 400;
+}
+.ecv-table-wrap {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.ecv-card,
+.ecv-table-wrap {
+  min-width: 0;
+}
+@media (max-width: 899px) {
+  .ecv-table { font-size: 12px; }
+  .ecv-table th,
+  .ecv-table td,
+  .ecv-settle-table .ecv-table th,
+  .ecv-settle-table .ecv-table td { padding: 8px 10px; }
+  .ecv-table th:first-child,
+  .ecv-table td:first-child { padding-left: 12px; }
+  .ecv-table td,
+  .ecv-table tbody th { white-space: nowrap; }
+  .ecv-table thead th { min-width: 72px; }
+  .ecv-table thead th:first-child { min-width: 0; }
+}
+@media (max-width: 599px) {
+  .ecv-table { font-size: 11.5px; }
+  .ecv-table th,
+  .ecv-table td,
+  .ecv-settle-table .ecv-table th,
+  .ecv-settle-table .ecv-table td { padding: 7px 8px; }
+  .ecv-table th:first-child,
+  .ecv-table td:first-child { padding-left: 10px; }
+}
+
+/* Realised savings: IEX cost from the obligation reports */
+.ecv-obl-cost tr.is-missing td { color: var(--ink-muted); }
+.ecv-obl-cost td.ecv-obl-cost__none { text-align: center; font-style: italic; white-space: nowrap; }
+.ecv-obl-cost__note { margin: 10px 0 0; }
+.ecv-obl-cost__src { font-size: 12px; color: var(--ink-muted); }
+.ecv-obl-cost__src.is-ergos { color: var(--warning, #d9a441); }
+.ecv-obl-cost__src.is-trades { font-style: italic; }
+.ecv-obl-cost tfoot tr.ecv-obl-cost__extra td { font-weight: 600; }
+.ecv-obl-cost tfoot tr.ecv-obl-cost__extra td:first-child { text-align: right; white-space: nowrap; color: var(--ink-muted); font-weight: 500; }

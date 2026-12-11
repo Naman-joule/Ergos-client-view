@@ -13,7 +13,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
-    "create-user": "node --experimental-strip-types scripts/create-user.ts"
+    "create-user": "node --experimental-strip-types scripts/create-user.ts",
+    "obligation-amounts": "node --experimental-strip-types scripts/obligation-amounts.ts"
   },
   "dependencies": {
     "basic-ftp": "^6.2.6",

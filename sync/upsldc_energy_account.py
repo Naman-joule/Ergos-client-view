@@ -9,7 +9,8 @@ gives, per ToD time period, the drawee's share of inter-state (A) and intra-stat
     python sync/upsldc_energy_account.py --gen-id 945 --plant-id 7 --year 2026
     python sync/upsldc_energy_account.py --gen-id 945 --plant-id 7 --year 2026 --months 11-12
 
---gen-id is UPSLDC's generator id (the "Select Generator" value; Haldiram A65 is 945 under category OA).
+--gen-id is UPSLDC's generator id (the "Select Generator" value, category OA): Haldiram A65 (plant 7) is 945,
+Haldiram C1 (plant 1, "Haldiram Snacks Food Private Limited C01 Sec 67 Noida") is 1078.
 Re-running refreshes the months it finds (one transaction, upsert), so a newly published month or a
 revised version just replaces what was there.
 
@@ -53,9 +54,10 @@ LIST_ROW = re.compile(
     re.S | re.I,
 )
 NUM = r"(-?[\d,]*\.?\d+)"
-# '5 hrs to 11 hrs  A  intra-state-schedules  B  C  after-losses'
-PERIOD_ROW = re.compile(rf"^(\d+\s*hrs\s+to\s+\d+\s*hrs)\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
-TOTAL_ROW = re.compile(rf"^Total\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
+# '5 hrs to 11 hrs  A  intra-state-schedules  B  C  after-losses'; some consumers' accounts (Haldiram C1) number
+# the rows and dash the total: '1C 5 hrs to 11 hrs …', '- Total …'
+PERIOD_ROW = re.compile(rf"^(?:\d+[A-Z]?\s+)?(\d+\s*hrs\s+to\s+\d+\s*hrs)\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
+TOTAL_ROW = re.compile(rf"^(?:-\s+)?Total\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s+{NUM}\s*$", re.I)
 TOD_HEADING = "TOD wise Open Access Transactions"
 
 

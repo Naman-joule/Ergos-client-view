@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STU_LOSS, WHEELING_LOSS, fppaOverride, gridCharges, isWinterMonth, keepFactor, landedRate, pctLabel, periodBlocks, periodLabel, realisedSavings, settle, slotOf, toWinterSlots } from '../lib/settled.ts';
+import { STU_LOSS, WHEELING_LOSS, fppaOverride, gridCharges, isWinterMonth, keepFactor, landedRate, pctLabel, periodBlocks, periodLabel, powerFactor, realisedSavings, settle, slotOf, toWinterSlots } from '../lib/settled.ts';
 
 const close = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 
@@ -46,18 +46,18 @@ test('UPSLDC time periods map to their 15-minute blocks, wrapping past midnight'
   assert.deepEqual(periodBlocks('Peak'), []);
 });
 
-test('final grid rate = ToD rate × (1 + ED + FPPA), added not compounded', () => {
+test('final grid rate = ToD rate × (1 + FPPA) × (1 + ED): ED is charged on grid + FPPA', () => {
   close(landedRate(6.8, 0), 7.31);
   close(landedRate(7.82, 0), 8.4065);
-  close(landedRate(6.8, -1.52), 6.8 * (1 + 0.075 - 0.0152));
-  close(landedRate(6.8, -5.24), 6.8 * 1.0226);
+  close(landedRate(6.8, -1.52), 6.8 * (1 - 0.0152) * 1.075);
+  close(landedRate(6.8, -5.24), 6.8 * 0.9476 * 1.075);
 });
 
-test('ED cost and FPPA cost are each a share of the grid cost', () => {
+test('FPPA cost is a share of the grid cost; ED cost is 7.5% of grid + FPPA', () => {
   const g = gridCharges(1_000_000, -5.24);
-  close(g.edCostRs, 75_000);
   close(g.fppaCostRs, -52_400);
-  close(g.finalGridCostRs, 1_022_600);
+  close(g.edCostRs, 71_070);
+  close(g.finalGridCostRs, 1_018_670);
 });
 
 // Haldiram A65, November 2026 (the December 2026 bill), PVVNL 33 kV ToD rates, FPPA 0%
@@ -129,4 +129,26 @@ test('FPPA overrides apply to their DISCOM and month only', () => {
   assert.equal(fppaOverride('PVVNL', '2026-10'), null);
   assert.equal(fppaOverride('MVVNL', '2026-09'), null);
   assert.equal(fppaOverride(null, '2026-09'), null);
+});
+
+test('CSS is ₹0.49 per kWh on the IEX units settled: UPSLDC inter-state (A) after STU and wheeling', () => {
+  // Haldiram A65, July 2026: A = 406.4775 MWh → 3,81,744.97 kWh settled
+  const r = realisedSavings({ periods: nov, intra: 0, inter: 406.4775, iexCostRs: 1_000_000 });
+  close(r.iexSettledKwh, 381744.97, 0.01);
+  close(r.cssRs, 381744.97 * 0.49, 0.01);
+  close(r.iexTotalRs, 1_000_000 + r.cssRs);
+  close(r.savingsRs!, r.finalGridCostRs! - r.solarCostRs - r.iexTotalRs);
+});
+
+test('base grid ToD consumption uses the state’s power factor for the month, else 0.998', () => {
+  assert.equal(powerFactor('Uttar Pradesh', '2026-08'), 0.997);
+  assert.equal(powerFactor('uttar pradesh', '2026-09'), 0.997);
+  assert.equal(powerFactor('Uttar Pradesh', '2026-03'), 0.997);
+  assert.equal(powerFactor('Uttar Pradesh', '2026-07'), 0.998);
+  assert.equal(powerFactor('Uttar Pradesh', '2026-10'), 0.998);
+  assert.equal(powerFactor('Assam', '2026-08'), 0.998);
+  assert.equal(powerFactor(null, '2026-08'), 0.998);
+  const at = (pf: number) => realisedSavings({ periods: nov, intra: 0, iexCostRs: 0, pf });
+  close(at(0.997).baseKwh, at(0.998).baseKwh * 0.998 / 0.997, 1e-6);
+  close(at(0.998).baseKwh, at(0.998).settled * 1000 / 0.998, 1e-6);
 });

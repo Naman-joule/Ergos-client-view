@@ -4,7 +4,7 @@ import { rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { latestStatementDate, loadBillMonth } from '@/lib/queries/savings';
 import { syncLagMinutes } from '@/lib/queries/sync';
-import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
+import { earliestEnergyAccountMonth, latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
 import { loadRealisedInputs } from '@/lib/queries/realised';
 import { loadSpec } from '@/lib/dashboard/load';
 import { visibleSavings } from '@/lib/dashboard/registry';
@@ -13,6 +13,8 @@ import { currentBlock, formatDate, formatDayMonth, formatRange, istToday } from 
 import { href, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
+import { MonthPicker } from '@/components/shell/MonthPicker';
+import { monthChoices } from '@/lib/month-period';
 import { WidgetCell, WidgetGrid } from '@/components/widgets/WidgetGrid';
 import { SavingsWidgetView } from '@/components/widgets/savings/SavingsWidgets';
 import { Settlement } from '@/components/widgets/savings/Settlement';
@@ -56,13 +58,14 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       // savings inputs: IEX and solar for the OA month (the bill's trade month), the grid ToD tariff for the
       // consumption month (the bill month)
       const realised = account.length ? await loadRealisedInputs(q, plantId, bm.trade.from.slice(0, 7), bm.bill) : null;
-      return { scope, sel, lag, loaded, bm, account, latestAccount, fellBack, realised, data: null, latest: null } as const;
+      const firstAccount = await earliestEnergyAccountMonth(q, plantId);
+      return { scope, sel, lag, loaded, bm, account, latestAccount, firstAccount, fellBack, realised, data: null, latest: null } as const;
     }
 
     // Projected: ergOS's savings statements for the next bill, re-priced at its tariff.
     const data = await loadBillMonth(q, plantId, plantName, bm, days);
     const latest = data.rows.length ? null : await latestStatementDate(q, plantId, plantName);
-    return { scope, sel, lag, loaded, bm, data, latest, account: [], latestAccount: null, fellBack: false, realised: null } as const;
+    return { scope, sel, lag, loaded, bm, data, latest, account: [], latestAccount: null, firstAccount: null, fellBack: false, realised: null } as const;
   });
 
   if (!view.sel) {
@@ -72,7 +75,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       </Shell>
     );
   }
-  const { sel, loaded, data, bm, latest, fellBack, account, latestAccount, realised } = view;
+  const { sel, loaded, data, bm, latest, fellBack, account, latestAccount, firstAccount, realised } = view;
   const widgets = visibleSavings(loaded.spec, user.permissions);
   const internal = isInternal(user);
   const projected = bm.view === 'projected';
@@ -86,6 +89,12 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const latestBill = latest ? billOfTrade(latest) : null;
   const latestHref = latestBill ? (latestBill > current ? href('/savings', { ...base, view: 'projected' }) : realisedHref(latestBill)) : null;
   const accountBill = latestAccount ? billOfTrade(`${latestAccount}-01`) : null;
+  // Realised bills to pick from, newest first: this month's back to the first bill with a UPSLDC account (else 24 months),
+  // always including the bill on screen
+  const firstBill = firstAccount ? billOfTrade(`${firstAccount}-01`) : null;
+  const billMonths = monthChoices(`${current}-01`, 36, firstBill && firstBill < bm.bill ? `${firstBill}-01` : `${bm.bill}-01`);
+  const billOptions = (billMonths.includes(bm.bill) ? billMonths : [...billMonths, bm.bill])
+    .map((m) => ({ month: m, label: `${monthLabel(m)} bill`, href: realisedHref(m) }));
 
   const controls = <>
     <nav className="eg-seg eg-seg--glass ecv-modes" aria-label="Savings">
@@ -96,13 +105,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
       <span className="eg-chip eg-chip--lg"><Icon name="calendar" size={14} />{bill} bill</span>
     ) : (
       <>
-        <div className="eg-row ecv-pager">
-          <a className="eg-icon-btn eg-icon-btn--sm" href={realisedHref(addMonths(bm.bill, -1))} aria-label="Previous bill"><Icon name="chevron-left" size={18} /></a>
-          <span className="eg-chip eg-chip--lg"><Icon name="calendar" size={14} />{bill} bill</span>
-          {bm.bill >= current
-            ? <span className="eg-icon-btn eg-icon-btn--sm ecv-disabled" aria-disabled="true" aria-label="Next bill"><Icon name="chevron-right" size={18} /></span>
-            : <a className="eg-icon-btn eg-icon-btn--sm" href={realisedHref(addMonths(bm.bill, 1))} aria-label="Next bill"><Icon name="chevron-right" size={18} /></a>}
-        </div>
+        <MonthPicker month={bm.bill} options={billOptions} />
       </>
     )}
   </>;

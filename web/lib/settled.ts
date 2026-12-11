@@ -7,6 +7,8 @@
 export const STU_LOSS = 0.0318;
 /** DISCOM wheeling loss, as a fraction: 3% */
 export const WHEELING_LOSS = 0.03;
+/** Cross-subsidy surcharge on IEX power, ₹ per settled kWh */
+export const CSS_RATE = 0.49;
 
 export interface Settlement {
   /** total share of drawee (C = A + B), MWh */
@@ -60,14 +62,33 @@ export function periodBlocks(p: string): number[] {
 // ---------------------------------------------------------------- realised savings
 // For the bill's consumption (open-access) month:
 //   Solar cost                = 4.2536 × [B × (1 − STU) × (1 − wheeling)]   (B, UPSLDC's intra-state share, in kWh)
-//   Base grid ToD consumption = settled units × 1000 / PF                     (per time period, kWh; PF 0.998)
-//   Grid landed cost          = ToD rate × (1 + 7.5%) × (1 + FPPA)            (per time period, ₹/kWh)
+//   CSS                       = 0.49 × [A × (1 − STU) × (1 − wheeling)]     (A, UPSLDC's inter-state share: IEX, in kWh)
+//   Base grid ToD consumption = settled units × 1000 / PF                     (per time period, kWh; PF the month's, default 0.998)
+//   FPPA cost = grid cost × FPPA;  ED cost = 7.5% × (grid cost + FPPA cost)  (per time period)
+//   Grid landed cost          = ToD rate × (1 + FPPA) × (1 + 7.5%)            (per time period, ₹/kWh)
 //   Savings                   = Σ(base grid ToD consumption × grid landed cost) − (solar cost + IEX cost)
 
 /** Solar tariff, ₹/kWh */
 export const SOLAR_RATE = 4.2536;
-/** Power factor the settled units are grossed up by */
+/** Power factor the settled units are grossed up by, when no month-specific one is set */
 export const POWER_FACTOR = 0.998;
+
+/**
+ * Power factor by state and open-access (consumption) month 'YYYY-MM': the same for every plant in the state.
+ * A month not listed uses POWER_FACTOR. (August's consumption is on the September bill.)
+ */
+export const POWER_FACTOR_BY_STATE: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  'Uttar Pradesh': {
+    '2026-03': 0.997, '2026-04': 0.998, '2026-05': 0.998, '2026-06': 0.998,
+    '2026-07': 0.998, '2026-08': 0.997, '2026-09': 0.997,
+  },
+};
+
+/** The power factor for a plant's state and open-access month, else POWER_FACTOR. States compare case-insensitively. */
+export function powerFactor(state: string | null, month: string): number {
+  const key = state ? Object.keys(POWER_FACTOR_BY_STATE).find((k) => k.toLowerCase() === state.trim().toLowerCase()) : undefined;
+  return (key ? POWER_FACTOR_BY_STATE[key]![month] : undefined) ?? POWER_FACTOR;
+}
 /** Electricity duty on the grid tariff, as a fraction: 7.5% */
 export const DUTY = 0.075;
 
@@ -88,13 +109,13 @@ export interface SavingsPeriod extends SavingsPeriodIn {
   baseKwh: number;
   /** grid cost, ₹: baseKwh × ToD rate (energy only) */
   gridCostRs: number | null;
-  /** ED cost, ₹: grid cost × ED (7.5%) */
+  /** ED cost, ₹: (grid cost + FPPA cost) × ED (7.5%) */
   edCostRs: number | null;
   /** FPPA cost, ₹: grid cost × FPPA % */
   fppaCostRs: number | null;
   /** final grid cost, ₹: grid cost + ED cost + FPPA cost */
   finalGridCostRs: number | null;
-  /** final grid cost per base kWh, ₹/kWh: ToD rate × (1 + ED + FPPA) */
+  /** final grid cost per base kWh, ₹/kWh: ToD rate × (1 + FPPA) × (1 + ED) */
   landedRate: number | null;
 }
 
@@ -111,27 +132,35 @@ export interface RealisedSavings {
   intra: number;
   solarKwh: number;
   solarCostRs: number;
+  /** IEX cost before CSS (the obligation reports), ₹ */
   iexCostRs: number;
-  /** final grid cost − solar cost − IEX cost, ₹; null without a grid cost */
+  /** inter-state share (A), MWh, and the IEX units settled: A × (1 − STU) × (1 − wheeling), kWh */
+  inter: number;
+  iexSettledKwh: number;
+  /** cross-subsidy surcharge: ₹0.49 × the IEX units settled */
+  cssRs: number;
+  /** IEX cost + CSS, ₹ */
+  iexTotalRs: number;
+  /** final grid cost − solar cost − IEX cost incl. CSS, ₹; null without a grid cost */
   savingsRs: number | null;
 }
 
-/** Final grid cost per kWh: ToD rate + ED (7.5% of it) + FPPA (FPPA % of it), i.e. ToD rate × (1 + ED + FPPA). */
+/** Final grid cost per kWh: ToD rate + FPPA (FPPA % of it), then ED on both: ToD rate × (1 + FPPA) × (1 + ED). */
 export function landedRate(todRate: number, fppaPct: number): number {
-  return todRate * (1 + DUTY + fppaPct / 100);
+  return todRate * (1 + fppaPct / 100) * (1 + DUTY);
 }
 
-/** Grid cost → ED cost, FPPA cost and final grid cost (= grid + ED + FPPA). */
+/** Grid cost → FPPA cost (FPPA % of grid), ED cost (7.5% of grid + FPPA) and final grid cost (= grid + ED + FPPA). */
 export function gridCharges(gridCostRs: number, fppaPct: number) {
-  const edCostRs = gridCostRs * DUTY;
   const fppaCostRs = gridCostRs * (fppaPct / 100);
+  const edCostRs = (gridCostRs + fppaCostRs) * DUTY;
   return { edCostRs, fppaCostRs, finalGridCostRs: gridCostRs + edCostRs + fppaCostRs };
 }
 
-export function realisedSavings({ periods, intra, iexCostRs }: { periods: SavingsPeriodIn[]; intra: number; iexCostRs: number }): RealisedSavings {
+export function realisedSavings({ periods, intra, inter = 0, iexCostRs, pf = POWER_FACTOR }: { periods: SavingsPeriodIn[]; intra: number; inter?: number; iexCostRs: number; pf?: number }): RealisedSavings {
   const rows: SavingsPeriod[] = periods.map((p) => {
     const settled = settle(p.total).settled;
-    const baseKwh = (settled * 1000) / POWER_FACTOR;
+    const baseKwh = (settled * 1000) / pf;
     if (p.todRate == null) return { ...p, settled, baseKwh, gridCostRs: null, edCostRs: null, fppaCostRs: null, finalGridCostRs: null, landedRate: null };
     const gridCostRs = baseKwh * p.todRate;
     return { ...p, settled, baseKwh, gridCostRs, ...gridCharges(gridCostRs, p.fppaPct), landedRate: landedRate(p.todRate, p.fppaPct) };
@@ -141,13 +170,17 @@ export function realisedSavings({ periods, intra, iexCostRs }: { periods: Saving
   const finalGridCostRs = sum('finalGridCostRs');
   const solarKwh = settle(intra).settled * 1000;
   const solarCostRs = solarKwh * SOLAR_RATE;
+  // IEX units settled, as solar: UPSLDC's inter-state share (A) after STU and wheeling losses; CSS is charged on them
+  const iexSettledKwh = settle(inter).settled * 1000;
+  const cssRs = iexSettledKwh * CSS_RATE;
+  const iexTotalRs = iexCostRs + cssRs;
   return {
     periods: rows,
     settled: rows.reduce((a, r) => a + r.settled, 0),
     baseKwh: rows.reduce((a, r) => a + r.baseKwh, 0),
     gridCostRs: sum('gridCostRs'), edCostRs: sum('edCostRs'), fppaCostRs: sum('fppaCostRs'), finalGridCostRs,
-    intra, solarKwh, solarCostRs, iexCostRs,
-    savingsRs: finalGridCostRs == null ? null : finalGridCostRs - solarCostRs - iexCostRs,
+    intra, solarKwh, solarCostRs, iexCostRs, inter, iexSettledKwh, cssRs, iexTotalRs,
+    savingsRs: finalGridCostRs == null ? null : finalGridCostRs - solarCostRs - iexTotalRs,
   };
 }
 
