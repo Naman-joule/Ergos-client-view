@@ -126,7 +126,10 @@ test('a summer-laid tariff is re-laid on the winter slots with its own slot rate
 test('FPPA overrides apply to their DISCOM and month only', () => {
   assert.equal(fppaOverride('PVVNL', '2026-09'), -5.24);
   assert.equal(fppaOverride('pvvnl ', '2026-09'), -5.24);
-  assert.equal(fppaOverride('PVVNL', '2026-10'), null);
+  assert.equal(fppaOverride('PVVNL', '2026-10'), -9.17);
+  assert.equal(fppaOverride('PVVNL', '2026-08'), -7.93);
+  assert.equal(fppaOverride('PVVNL', '2026-05'), 10);
+  assert.equal(fppaOverride('PVVNL', '2026-11'), null);
   assert.equal(fppaOverride('MVVNL', '2026-09'), null);
   assert.equal(fppaOverride(null, '2026-09'), null);
 });

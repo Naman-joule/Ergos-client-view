@@ -45,15 +45,17 @@ function Info({ label, tone, children }: { label: string; place?: Place; tone?: 
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="ecv-info__mono">{children}</span>;
 
-/** The ToD energy rate and FPPCA % for a UPSLDC time period: the tariff's blocks in that period, averaged
- *  (A65's periods each sit inside one ToD slot, so this is that slot's rate). */
-function periodTariff(timePeriod: string, inputs: RealisedInputs | null): { todRate: number | null; fppaPct: number; tods: string[] } {
-  const blocks = new Set(periodBlocks(timePeriod));
-  const rows = (inputs?.tariff ?? []).filter((t) => blocks.has(t.block) && t.baseRate != null);
-  if (!rows.length) return { todRate: null, fppaPct: 0, tods: [] };
-  const avg = (f: (t: (typeof rows)[number]) => number) => rows.reduce((a, t) => a + f(t), 0) / rows.length;
-  const tods = [...new Set(rows.map((t) => (t.tod ?? '').replace(/_\d+$/, '').replace(/_/g, '-').toLowerCase()).filter(Boolean))];
-  return { todRate: avg((t) => t.baseRate!), fppaPct: avg((t) => t.fppcaPct), tods };
+const todName = (tod: string | null) => (tod ?? '').replace(/_\d+$/, '').replace(/_/g, '-').toLowerCase().replace(/^offpeak$/, 'off-peak');
+
+/** The ToD energy rate and FPPCA % for a UPSLDC time period, straight from the tariff master for the bill-issue
+ *  month, never averaged: the ToD slot the period starts in. When the period runs into another slot (`mixed`,
+ *  e.g. 10–19 under the winter slots, normal to 17:00 then peak), the starting slot's rate still prices all of it. */
+function periodTariff(timePeriod: string, inputs: RealisedInputs | null): { todRate: number | null; fppaPct: number; tod: string; mixed: boolean } {
+  const byBlock = new Map((inputs?.tariff ?? []).filter((t) => t.baseRate != null).map((t) => [t.block, t]));
+  const rows = periodBlocks(timePeriod).map((b) => byBlock.get(b)).filter((t) => t != null);
+  if (!rows.length) return { todRate: null, fppaPct: 0, tod: '', mixed: false };
+  const first = rows[0]!;
+  return { todRate: first.baseRate!, fppaPct: first.fppcaPct, tod: todName(first.tod), mixed: rows.some((t) => Math.abs(t.baseRate! - first.baseRate!) > 1e-9) };
 }
 
 /**
@@ -100,6 +102,9 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
   const fppa = fppaValues.length === 1 ? `${fppaValues[0]}%` : fppaValues.length ? 'per ToD slot' : '—';
   const tariffMonth = inputs ? monthLabel(inputs.tariffMonth) : billMonth;
   const tariffFrom = inputs?.tariffFrom ? monthLabel(inputs.tariffFrom) : null;
+  const todMonth = inputs ? monthLabel(inputs.todMonth) : useMonth;
+  const mixedPeriods = rows.filter((_, i) => tariffs[i]!.mixed).map((r) => periodLabel(r.time_period));
+  const issueShort = todMonth.split(' ')[0];
   const fp = inputs?.fppa;
   const fppaFrom = fp?.from ? monthLabel(fp.from) : null;
   const fppaSource = !fp ? null
@@ -108,7 +113,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
     : fp.source === 'master' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}DISCOM master tariff for ${fppaFrom}`
     : fp.source === 'plant-earlier' ? `none published for ${tariffMonth}; carried from the plant’s ${fppaFrom} tariff data`
     : `none published for ${tariffMonth}, so 0%`;
-  const slotsNote = inputs?.winterSlots ? 'winter ToD slots' : 'the tariff’s ToD slots';
+  const slotsNote = `${tariffFrom ?? todMonth}’s ToD slots (the month the bill is issued), from the tariff master`;
   const tr = inputs?.trades;
   const b = inputs?.billing;
   const { whole, paise } = rupeeParts(sv.savingsRs ?? 0);
@@ -156,7 +161,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
             </div>
             <p className="ecv-on-folder-muted">
               {sv.savingsRs == null
-                ? `No DISCOM ToD tariff for ${tariffMonth}, so the grid cost can’t be worked out.`
+                ? `No DISCOM ToD tariff for ${todMonth}, so the grid cost can’t be worked out.`
                 : <>Final grid {rs(sv.finalGridCostRs)} − solar {rs(sv.solarCostRs)} − IEX {rs(iexCost)}</>}
             </p>
           </div>
@@ -171,6 +176,12 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
               <span className="ecv-month__kicker">Consumption month</span>
               <b>{billMonth}</b>
               <span>DISCOM bill that settles {useShort}</span>
+            </div>
+            <span className="ecv-months__arrow" aria-hidden="true"><Icon name="arrow-right" size={22} /></span>
+            <div className="ecv-month">
+              <span className="ecv-month__kicker">Bill issued</span>
+              <b>{todMonth}</b>
+              <span>{issueShort}’s ToD slots and rates</span>
             </div>
           </div>
           {sv.finalGridCostRs
@@ -224,7 +235,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
       </div>
 
       <Card title="How the savings add up"
-        sub={`${plantName} · grid at ${tariffMonth}’s DISCOM ToD tariff (${slotsNote}) · solar and IEX for ${useMonth}`}
+        sub={`${plantName} · grid at ${tariffFrom ?? todMonth}’s DISCOM ToD rates (bill issued ${todMonth}; tariff master), FPPA for ${tariffMonth} · solar and IEX for ${useMonth}`}
         actions={<Chip tone={fp && fp.source !== 'plant' && fp.source !== 'master' ? 'warning' : 'default'}>FPPA {fppa}</Chip>}
         className="ecv-sv-card">
         {sv.finalGridCostRs && sv.savingsRs != null ? (
@@ -249,7 +260,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
                 <span className="ecv-info__note">The DISCOM’s energy charge for the settled units, before duty and FPPA. Each period’s working is in the table below.</span>
               </Info></span>
             <b>{rs(sv.gridCostRs)}</b>
-            <span className="ecv-sum__foot">{kwh(sv.baseKwh)} kWh at {tariffMonth}’s ToD rates</span>
+            <span className="ecv-sum__foot">{kwh(sv.baseKwh)} kWh at {tariffFrom ?? todMonth}’s ToD rates</span>
           </div>
           <span className="ecv-sum__op" aria-hidden="true">+</span>
           <div className="ecv-sum__item">
@@ -327,13 +338,13 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
         </div>
         {fp && (fp.source === 'plant-earlier' || fp.source === 'none')
           ? <p className="ecv-footnote ecv-muted">No FPPA is published for {tariffMonth} in the tariff data, so the grid uses {fppa}{fp.source === 'plant-earlier' ? `, carried from ${fppaFrom}’s tariff data` : ''}. The savings will change when {tariffMonth}’s FPPA is added.</p> : null}
-        {tariffFrom ? <p className="ecv-footnote ecv-muted">{tariffMonth}’s DISCOM tariff isn’t in yet, so the grid is priced at {tariffFrom}’s.</p> : null}
+        {tariffFrom ? <p className="ecv-footnote ecv-muted">{todMonth}’s DISCOM tariff isn’t in the master yet, so the grid is priced at {tariffFrom}’s.</p> : null}
 
         <details className="ecv-howcalc ecv-sv-howcalc">
           <summary>Savings = final grid cost − solar cost − IEX cost incl. CSS.<span>How each figure is worked out</span></summary>
           <dl className="ecv-sv-defs">
             <div><dt>Final grid cost</dt><dd>Grid cost + FPPA cost + ED cost</dd></div>
-            <div><dt>Grid cost</dt><dd>Each ToD period’s base consumption (settled units × 1000 ÷ PF {pf}, {useMonth}’s power factor) × its {tariffMonth} ToD rate, on {slotsNote}</dd></div>
+            <div><dt>Grid cost</dt><dd>Each ToD period’s base consumption (settled units × 1000 ÷ PF {pf}, {useMonth}’s power factor) × its ToD rate, on {slotsNote}. A period takes the rate of the slot it starts in, never an average</dd></div>
             <div><dt>ED cost</dt><dd>(Grid cost + FPPA cost) × {ED} electricity duty</dd></div>
             <div><dt>FPPA cost</dt><dd>Grid cost × {fppa}{fppaSource ? ` (${fppaSource})` : ''}</dd></div>
             <div><dt>Solar cost</dt><dd>₹{SOLAR_RATE} × intra-state units (B) after {STU} STU and {WHEEL} wheeling losses</dd></div>
@@ -352,7 +363,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
                   <Info label="How base grid ToD consumption is worked out">
                     <Mono>Base = settled units × 1000 ÷ PF<br />PF = {pf} ({useMonth})</Mono>
                   </Info></span><small>kWh</small></th>
-                <th className="num">ToD rate<small>₹/kWh · {tariffFrom ?? tariffMonth}{inputs?.winterSlots ? ' · winter' : ''}</small></th>
+                <th className="num">ToD rate<small>₹/kWh · issued {tariffFrom ?? todMonth} · tariff master</small></th>
                 <th className="num">Grid cost<small>₹ · base × ToD rate</small></th>
                 <th className="num"><span className="ecv-th-info">FPPA cost
                   {fppaSource ? <Info label="Where the FPPA comes from"><Mono>FPPA cost = Grid cost × {fppa}</Mono><span className="ecv-info__note">FPPA: {fppaSource}.</span></Info> : null}</span><small>₹ · {fppa}</small></th>
@@ -363,7 +374,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
             <tbody>
               {sv.periods.map((p, i) => (
                 <tr key={p.label}>
-                  <td className="nowrap">{periodLabel(p.label)}{tariffs[i]!.tods.length ? <span className="ecv-muted ecv-tod"> · {tariffs[i]!.tods.join(', ')}</span> : null}</td>
+                  <td className="nowrap">{periodLabel(p.label)}{tariffs[i]!.tod ? <span className="ecv-muted ecv-tod"> · {tariffs[i]!.tod}{tariffs[i]!.mixed ? ' (slot it starts in)' : ''}</span> : null}</td>
                   <td className="num">{mwh(p.settled)}</td>
                   <td className="num">{kwh(p.baseKwh)}</td>
                   <td className="num">{rate(p.todRate)}</td>

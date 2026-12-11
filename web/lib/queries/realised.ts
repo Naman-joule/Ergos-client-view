@@ -5,7 +5,8 @@ import { STATEMENT_OF_PLANT } from './statement';
 import { loadHistory } from './history';
 import { summarise } from './billing';
 import { istToday } from '../time';
-import { fppaOverride, isWinterMonth, powerFactor, toWinterSlots } from '../settled';
+import { fppaOverride, powerFactor } from '../settled';
+import { addMonths } from '../bill-month';
 
 // What Realised savings needs for a bill's consumption (open-access) month besides UPSLDC's energy account:
 //   - the DISCOM ToD tariff for that month, per 15-minute block (energy rate before duty, FPPCA %), from
@@ -37,12 +38,13 @@ export type ObligationSource = 'report' | 'statement';
 
 export interface RealisedInputs {
   month: string;                                 // 'YYYY-MM', the open-access month (IEX, solar)
-  tariffMonth: string;                           // 'YYYY-MM', the month whose ToD tariff prices the grid
+  tariffMonth: string;                           // 'YYYY-MM', the bill month: its FPPA prices the grid
+  /** 'YYYY-MM', the month the bill is issued (consumption month + 1): its DISCOM ToD tariff, the master's slots
+   *  and rates, prices each period. E.g. OA July → consumption August → issued September: September's ToD */
+  todMonth: string;
   tariff: TariffBlock[];                         // empty when the plant has no tariff rows for the month
-  /** the month the tariff rows were taken from ('YYYY-MM'), when it isn't `tariffMonth` */
+  /** the month the ToD rows were taken from ('YYYY-MM'), when it isn't `todMonth` */
   tariffFrom: string | null;
-  /** the tariff was re-laid on the winter ToD slots (September to March) */
-  winterSlots: boolean;
   /** power factor for the open-access month (lib/settled.ts powerFactor) */
   powerFactor: number;
   /** where app_bill_tariff's FPPCA % for the month came from, following its own order */
@@ -85,7 +87,8 @@ const lastDay = (month: string) => {
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 };
 
-/** `month`: the open-access month (IEX and solar); `tariffMonth`: the month whose DISCOM ToD tariff prices the grid. */
+/** `month`: the open-access month (IEX and solar); `tariffMonth`: the consumption month, whose FPPA applies. The ToD
+ *  slots and rates are those of the month the bill is issued, the month after `tariffMonth`. */
 export async function loadRealisedInputs(q: Query, plantId: number, month: string, tariffMonth: string): Promise<RealisedInputs> {
   const from = `${month}-01`;
   const today = istToday();
@@ -95,7 +98,12 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
   const tariffRows = await q<{ block: number; tod: string | null; base_rate: number | null; fppca_pct: number | null; src_year: number | null; src_month: number | null }>(
     `SELECT block, tod, base_rate::float8 AS base_rate, fppca_pct::float8 AS fppca_pct, src_year, src_month
        FROM app_bill_tariff($1, $2::date) ORDER BY block`, [plantId, `${tariffMonth}-15`]);
-  const src = tariffRows.find((r) => r.src_year && r.src_month);
+  // ToD slots and rates: the bill-issue month's (consumption month + 1), straight from the tariff master
+  const todMonth = addMonths(tariffMonth, 1);
+  const todRows = await q<{ block: number; tod: string | null; base_rate: number | null; src_year: number | null; src_month: number | null }>(
+    `SELECT block, tod, base_rate::float8 AS base_rate, src_year, src_month
+       FROM app_bill_tariff($1, $2::date) ORDER BY block`, [plantId, `${todMonth}-15`]);
+  const src = todRows.find((r) => r.src_year && r.src_month);
   const srcMonth = src ? `${src.src_year}-${String(src.src_month).padStart(2, '0')}` : null;
 
   const history = await loadHistory(q, plantId, { from, to, preset: null, clamped: false });
@@ -192,17 +200,18 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
     : f?.earlier != null ? { pct: fppaPct, source: 'plant-earlier', from: f.earlier_ym, tariffName: f.name, tariffPct: null }
     : { pct: fppaPct, source: 'none', from: null, tariffName: f?.name ?? null, tariffPct: null };
 
-  // an FPPA set in the app (lib/settled.ts FPPA_OVERRIDES) replaces the tariff's for every block of the month
-  const blocks = tariffRows.map((r) => ({ block: r.block, tod: r.tod, baseRate: r.base_rate, fppcaPct: override ?? r.fppca_pct ?? 0 }));
-  const winterSlots = isWinterMonth(tariffMonth);
+  // each block: the consumption month's ToD type and rate; the bill month's FPPA (an FPPA set in the app,
+  // lib/settled.ts FPPA_OVERRIDES, replaces the tariff's for every block)
+  const fppcaByBlock = new Map(tariffRows.map((r) => [r.block, r.fppca_pct ?? 0]));
+  const blocks = todRows.map((r) => ({ block: r.block, tod: r.tod, baseRate: r.base_rate, fppcaPct: override ?? fppcaByBlock.get(r.block) ?? fppaPct }));
 
   return {
     month,
-    tariff: winterSlots ? toWinterSlots(blocks) : blocks,
-    winterSlots, fppa,
+    tariff: blocks,
+    fppa,
     powerFactor: powerFactor(stateRow?.state ?? null, month),
-    tariffMonth,
-    tariffFrom: srcMonth && srcMonth !== tariffMonth ? srcMonth : null,
+    tariffMonth, todMonth,
+    tariffFrom: srcMonth && srcMonth !== todMonth ? srcMonth : null,
     billing: {
       daysWithData: s.daysWithData,
       exchangeCostRs: s.exchangeCostRs, exchangeKwh: s.exchangeKwh, exchangeRate: s.exchangeRate,

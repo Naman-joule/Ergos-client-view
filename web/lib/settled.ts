@@ -233,7 +233,11 @@ export function toWinterSlots<T extends TariffBlockIn>(tariff: T[]): T[] {
 // FPPA % the tariff data doesn't have (or has wrong), by DISCOM and month. These win over the tariff for that
 // exact month only; they don't carry into later months. Add a month as 'YYYY-MM': percent.
 export const FPPA_OVERRIDES: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  PVVNL: { '2026-09': -5.24 },
+  // by the month the page calls the bill (the consumption month): e.g. '2026-08' prices the August 2026 bill
+  PVVNL: {
+    '2026-02': -2.42, '2026-03': 2.14, '2026-04': -1.52, '2026-05': 10, '2026-06': -4.43,
+    '2026-07': -2.92, '2026-08': -7.93, '2026-09': -5.24, '2026-10': -9.17,
+  },
 };
 
 /** The FPPA % set here for a DISCOM's month, or null. DISCOM names compare case-insensitively. */
