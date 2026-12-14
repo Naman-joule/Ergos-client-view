@@ -230,20 +230,168 @@ export function toWinterSlots<T extends TariffBlockIn>(tariff: T[]): T[] {
 }
 
 // ---------------------------------------------------------------- FPPA overrides
-// FPPA % the tariff data doesn't have (or has wrong), by DISCOM and month. These win over the tariff for that
-// exact month only; they don't carry into later months. Add a month as 'YYYY-MM': percent.
+// FPPA % the tariff data doesn't have (or has wrong), by state and month: the same for every plant (every DISCOM)
+// in the state. These win over the tariff for that exact month only; they don't carry into later months.
+// Add a month as 'YYYY-MM': percent.
 export const FPPA_OVERRIDES: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   // by the month the page calls the bill (the consumption month): e.g. '2026-08' prices the August 2026 bill
-  PVVNL: {
+  'Uttar Pradesh': {
     '2026-02': -2.42, '2026-03': 2.14, '2026-04': -1.52, '2026-05': 10, '2026-06': -4.43,
     '2026-07': -2.92, '2026-08': -7.93, '2026-09': -5.24, '2026-10': -9.17,
   },
 };
 
-/** The FPPA % set here for a DISCOM's month, or null. DISCOM names compare case-insensitively. */
-export function fppaOverride(discom: string | null, month: string): number | null {
-  if (!discom) return null;
-  const key = Object.keys(FPPA_OVERRIDES).find((k) => k.toLowerCase() === discom.trim().toLowerCase());
+/** The FPPA % set here for a state's month, or null. State names compare case-insensitively. */
+export function fppaOverride(state: string | null, month: string): number | null {
+  if (!state) return null;
+  const key = Object.keys(FPPA_OVERRIDES).find((k) => k.toLowerCase() === state.trim().toLowerCase());
   const v = key ? FPPA_OVERRIDES[key]![month] : undefined;
   return typeof v === 'number' ? v : null;
+}
+
+// ---------------------------------------------------------------- ToD settlement (units)
+// IEX (A) and solar (B) from the OA month, after STU and wheeling losses, set against the consumption month's
+// metered demand in the same UPSLDC time period. Each period sits in the ToD slot it starts in, for the month the
+// bill is issued (the same start-slot rule the grid cost uses, never averaged).
+
+/** "OFF_PEAK_1" → "off-peak", "Normal" → "normal": a tariff row's ToD name for display. */
+export const todName = (tod: string | null) =>
+  (tod ?? '').replace(/_\d+$/, '').replace(/_/g, '-').toLowerCase().replace(/^offpeak$/, 'off-peak');
+
+export interface SlotTariffIn { block: number; tod: string | null; baseRate: number | null }
+
+/** The ToD slot a UPSLDC period starts in, and whether it runs into another slot (`mixed`). */
+export function periodSlot(timePeriod: string, tariff: SlotTariffIn[]): { slot: TodSlot | null; tod: string; mixed: boolean } {
+  const byBlock = new Map(tariff.map((t) => [t.block, t]));
+  const rows = periodBlocks(timePeriod).map((b) => byBlock.get(b)).filter((t) => t != null);
+  if (!rows.length) return { slot: null, tod: '', mixed: false };
+  const first = rows[0]!;
+  const key = (t: SlotTariffIn) => slotOf(t.tod) ?? todName(t.tod);
+  return { slot: slotOf(first.tod), tod: todName(first.tod), mixed: rows.some((t) => key(t) !== key(first)) };
+}
+
+export interface SettlementRowIn { time_period: string; inter_state_schedule_mwh: number | null; intra_state_share_mwh: number | null; total_share_mwh: number | null }
+
+export interface SettlementFigures {
+  /** UPSLDC A, B and C, MWh */
+  aMwh: number; bMwh: number; cMwh: number;
+  stuLossKwh: number; wheelingLossKwh: number; lossKwh: number;
+  /** A and B after STU and wheeling losses, kWh */
+  iexKwh: number; solarKwh: number; settledKwh: number;
+  /** settled ÷ PF, kVAh */
+  baseKvah: number;
+  /** metered demand in the consumption month over the period's blocks, kWh */
+  demandKwh: number;
+  /** demand left for the grid after the settled units, and settled units beyond demand, kWh. A slot's (and the
+   *  total's) are settled on the slot's sums; a period's are its own, for display */
+  gridKwh: number; excessKwh: number;
+  /** the excess split IEX first: IEX is set against demand before solar, so excess IEX = max(0, IEX − demand) and
+   *  the rest of the excess is solar */
+  excessIexKwh: number; excessSolarKwh: number;
+  /** settled units that met demand: settled − excess */
+  iexUsedKwh: number; solarUsedKwh: number;
+  /** settled − demand (signed: negative is grid) */
+  netKwh: number;
+}
+
+export interface SettlementPeriod extends SettlementFigures {
+  label: string; blocks: number[]; hours: number; slot: TodSlot | null; tod: string; mixed: boolean;
+}
+export interface SettlementSlot extends SettlementFigures { slot: TodSlot | 'other'; hours: number; periods: string[] }
+export interface TodSettlement { periods: SettlementPeriod[]; slots: SettlementSlot[]; total: SettlementFigures; pf: number }
+
+const num = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const zeroFigures = (): SettlementFigures => ({ aMwh: 0, bMwh: 0, cMwh: 0, stuLossKwh: 0, wheelingLossKwh: 0, lossKwh: 0,
+  iexKwh: 0, solarKwh: 0, settledKwh: 0, baseKvah: 0, demandKwh: 0, gridKwh: 0, excessKwh: 0,
+  excessIexKwh: 0, excessSolarKwh: 0, iexUsedKwh: 0, solarUsedKwh: 0, netKwh: 0 });
+
+/** Grid, excess and the IEX-first split for a slot's (or period's) settled units against its demand. */
+export function settleAgainst(iexKwh: number, solarKwh: number, demandKwh: number) {
+  const settledKwh = iexKwh + solarKwh;
+  const excessKwh = Math.max(0, settledKwh - demandKwh);
+  const excessIexKwh = Math.max(0, iexKwh - demandKwh);
+  const excessSolarKwh = excessKwh - excessIexKwh;
+  return {
+    gridKwh: Math.max(0, demandKwh - settledKwh), excessKwh, excessIexKwh, excessSolarKwh,
+    iexUsedKwh: iexKwh - excessIexKwh, solarUsedKwh: solarKwh - excessSolarKwh, netKwh: settledKwh - demandKwh,
+  };
+}
+/**
+ * A ToD slot's metered month, netted the way the bill settles a slot: the month's IEX, solar and banking against
+ * the month's consumption in the slot, not 15 minutes at a time. IEX first, then solar (settleAgainst); banking was
+ * only ever drawn to meet demand, so it stays as drawn and the rest is set against what's left. `blockGridKwh`, the
+ * grid summed block by block, gives what the netting saves: surplus solar (or IEX) at one time of day covering grid
+ * at another in the same slot.
+ */
+export function netMeteredSlot({ demandKwh, iexKwh, solarKwh, bankKwh, blockGridKwh }: {
+  demandKwh: number; iexKwh: number; solarKwh: number; bankKwh: number; blockGridKwh: number;
+}) {
+  const s = settleAgainst(iexKwh, solarKwh, Math.max(0, demandKwh - bankKwh));
+  return { ...s, demandKwh, iexKwh, solarKwh, bankKwh, blockGridKwh, offsetKwh: Math.max(0, blockGridKwh - s.gridKwh) };
+}
+export type NettedSlot = ReturnType<typeof netMeteredSlot>;
+
+const FIGURE_KEYS = Object.keys(zeroFigures()) as (keyof SettlementFigures)[];
+function addFigures(a: SettlementFigures, b: SettlementFigures): void {
+  for (const k of FIGURE_KEYS) a[k] += b[k];
+}
+const SLOT_ORDER: (TodSlot | 'other')[] = ['off-peak', 'normal', 'peak', 'other'];
+
+/**
+ * Per UPSLDC period: settled IEX = A × (1 − STU) × (1 − wheeling) × 1000, settled solar the same on B, base kVAh =
+ * settled ÷ PF, demand = Σ the consumption month's metered kWh over the period's blocks. Periods roll up by the
+ * ToD slot each starts in, and the bill settles per slot: grid = max(0, demand − settled), excess = max(0, settled −
+ * demand) on the slot's sums, so periods in one slot net against each other but slots never do. Excess is split
+ * IEX first (settleAgainst). The total is the sum of the slots.
+ * `demandByBlock[i]` is block i + 1's kWh summed over the month.
+ */
+export function todSettlement({ rows, demandByBlock, tariff, pf = POWER_FACTOR }: {
+  rows: SettlementRowIn[]; demandByBlock: number[]; tariff: SlotTariffIn[]; pf?: number;
+}): TodSettlement {
+  const k = (1 - STU_LOSS) * (1 - WHEELING_LOSS);
+  const periods: SettlementPeriod[] = rows.map((r) => {
+    const aMwh = num(r.inter_state_schedule_mwh), bMwh = num(r.intra_state_share_mwh);
+    const cMwh = r.total_share_mwh == null ? aMwh + bMwh : num(r.total_share_mwh);
+    const s = settle(cMwh);
+    const iexKwh = aMwh * k * 1000, solarKwh = bMwh * k * 1000, settledKwh = iexKwh + solarKwh;
+    const blocks = periodBlocks(r.time_period);
+    const demandKwh = blocks.reduce((a, b) => a + num(demandByBlock[b - 1]), 0);
+    const ps = periodSlot(r.time_period, tariff);
+    return {
+      label: r.time_period, blocks, hours: blocks.length / 4, ...ps,
+      aMwh, bMwh, cMwh, stuLossKwh: s.stuLoss * 1000, wheelingLossKwh: s.wheelingLoss * 1000, lossKwh: cMwh * 1000 - settledKwh,
+      iexKwh, solarKwh, settledKwh, baseKvah: settledKwh / pf,
+      demandKwh, ...settleAgainst(iexKwh, solarKwh, demandKwh),
+    };
+  });
+  const total = zeroFigures();
+  const bySlot = new Map<TodSlot | 'other', SettlementSlot>();
+  for (const p of periods) {
+    const key = p.slot ?? 'other';
+    const s = bySlot.get(key) ?? { ...zeroFigures(), slot: key, hours: 0, periods: [] };
+    addFigures(s, p); s.hours += p.hours; s.periods.push(p.label);
+    bySlot.set(key, s);
+  }
+  // settled per slot: periods in a slot net against each other
+  const slots = SLOT_ORDER.map((s) => bySlot.get(s)).filter((s): s is SettlementSlot => s != null)
+    .map((s) => ({ ...s, ...settleAgainst(s.iexKwh, s.solarKwh, s.demandKwh) }));
+  for (const s of slots) addFigures(total, s);
+  return { periods, slots, total, pf };
+}
+
+/** Settled IEX and solar kWh spread evenly over each period's blocks: [iex, solar], 96 values each (month totals
+ *  per block of the day). Divide by the days and × 4 for the average kW. */
+export function settledByBlock(periods: SettlementPeriod[]): { iex: number[]; solar: number[] } {
+  const iex = new Array<number>(96).fill(0), solar = new Array<number>(96).fill(0);
+  for (const p of periods) {
+    if (!p.blocks.length) continue;
+    for (const b of p.blocks) { iex[b - 1]! += p.iexKwh / p.blocks.length; solar[b - 1]! += p.solarKwh / p.blocks.length; }
+  }
+  return { iex, solar };
+}
+
+/** IEX cost per settled IEX kWh, CSS included: the OA month's IEX cost (obligation reports, before CSS) ÷ the IEX
+ *  units settled, + ₹0.49 CSS. Null when nothing was settled. Prices excess IEX: power paid for but not consumed. */
+export function iexSettledRate(iexCostRs: number, iexSettledKwh: number): number | null {
+  return iexSettledKwh > 0 ? iexCostRs / iexSettledKwh + CSS_RATE : null;
 }

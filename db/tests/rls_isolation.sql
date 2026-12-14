@@ -20,6 +20,7 @@ SELECT pg_temp.chk((SELECT count(*) FROM plant_processed_meter_data) = 0, 'no us
 SELECT pg_temp.chk((SELECT count(*) FROM iex_tod_daily_obligation) = 0, 'no user: sees no savings');
 SELECT pg_temp.chk((SELECT count(*) FROM app_session_user()) = 0, 'no user: no session user');
 SELECT pg_temp.chk((SELECT count(*) FROM app_tod_schedule(900001, current_date)) = 0, 'no user: no ToD schedule');
+SELECT pg_temp.chk(to_regprocedure('app_bill_tariff_days(integer,date[])') IS NULL OR (SELECT count(*) FROM app_bill_tariff_days(900001, ARRAY[current_date])) = 0, 'no user: no bill tariff (batched)');
 SELECT pg_temp.chk(to_regclass('iex_market_block') IS NULL OR (SELECT count(*) FROM iex_market_block) = 0, 'no user: no IEX market prices');
 SELECT pg_temp.chk(to_regclass('master_grid_discom_tariff') IS NULL OR NOT has_table_privilege('master_grid_discom_tariff', 'SELECT'), 'app role cannot read master tariffs directly');
 SELECT pg_temp.chk(to_regclass('master_solar_tariff') IS NULL OR NOT has_table_privilege('master_solar_tariff', 'SELECT'), 'app role cannot read master solar tariffs directly');
@@ -69,6 +70,8 @@ SELECT pg_temp.chk((SELECT count(*) FROM plant p JOIN plant_type t ON t.id = p.p
                    'single-plant: sees exactly one consumer plant', (SELECT string_agg(name, ',') FROM plant));
 SELECT pg_temp.chk((SELECT plant_id FROM plant) = 900002, 'single-plant: the plant is DEMO CEMENT K2');
 SELECT pg_temp.chk((SELECT count(*) FROM app_tod_schedule(900001, current_date)) = 0, 'single-plant: no ToD schedule for K1 (not accessible)');
+SELECT pg_temp.chk(to_regprocedure('app_bill_tariff_days(integer,date[])') IS NULL OR (SELECT count(*) FROM app_bill_tariff_days(900001, ARRAY[current_date, current_date - 1])) = 0,
+  'single-plant: no bill tariff for K1 (batched, not accessible)');
 SELECT pg_temp.chk((SELECT count(*) FROM app_tod_schedule(900002, current_date)) = 96, 'single-plant: ToD schedule for own K2 (96 blocks)');
 SELECT pg_temp.chk((SELECT count(*) FROM plant_processed_meter_data WHERE plant_id IN (900001, 900005)) = 0, 'single-plant: sees no K1 or solar meter data');
 SELECT pg_temp.chk((SELECT count(*) FROM iex_tod_daily_obligation WHERE plant_id <> 900002) = 0, 'single-plant: sees only K2 savings');
@@ -127,6 +130,44 @@ DO $$ BEGIN
     PERFORM pg_temp.chk(false, 'admin: cannot upload in someone else''s name', 'insert succeeded');
   EXCEPTION WHEN insufficient_privilege THEN PERFORM pg_temp.chk(true, 'admin: cannot upload in someone else''s name');
   END;
+END $$;
+
+-- ---------------------------------------------------------------- electricity bills: admins upload and delete, plant viewers read
+DO $$ BEGIN
+  IF to_regclass('electricity_bill') IS NULL THEN RETURN; END IF;
+  BEGIN
+    INSERT INTO electricity_bill (plant_id, bill_month, file_path, original_name, content_type, size_bytes, uploaded_by)
+    VALUES (900001, '2000-01-01', '/900001-x/2000/x.pdf', 'x.pdf', 'application/pdf', 1, app_user_id());
+    DELETE FROM electricity_bill WHERE plant_id = 900001 AND bill_month = '2000-01-01';
+    RAISE EXCEPTION 'undo';
+  EXCEPTION
+    WHEN raise_exception THEN PERFORM pg_temp.chk(true, 'admin: can upload and delete electricity bills');
+    WHEN insufficient_privilege THEN PERFORM pg_temp.chk(false, 'admin: can upload and delete electricity bills', 'denied');
+  END;
+  BEGIN
+    INSERT INTO electricity_bill (plant_id, bill_month, file_path, original_name, content_type, size_bytes, uploaded_by)
+    VALUES (900001, '2000-02-01', '/900001-x/2000/x.pdf', 'x.pdf', 'application/pdf', 1, 900002);
+    PERFORM pg_temp.chk(false, 'admin: cannot upload a bill in someone else''s name', 'insert succeeded');
+  EXCEPTION WHEN insufficient_privilege THEN PERFORM pg_temp.chk(true, 'admin: cannot upload a bill in someone else''s name');
+  END;
+END $$;
+SELECT set_config('app.user_id', '900004', false);
+SELECT pg_temp.chk(to_regclass('electricity_bill') IS NULL
+  OR (SELECT count(*) FROM electricity_bill WHERE plant_id NOT IN (SELECT app_accessible_plant_ids())) = 0,
+  'films: sees electricity bills only for its plants');
+DO $$ BEGIN
+  IF to_regclass('electricity_bill') IS NULL THEN RETURN; END IF;
+  INSERT INTO electricity_bill (plant_id, bill_month, file_path, original_name, content_type, size_bytes, uploaded_by)
+  VALUES (900003, '2000-01-01', '/900003-x/2000/x.pdf', 'x.pdf', 'application/pdf', 1, app_user_id());
+  PERFORM pg_temp.chk(false, 'films: cannot upload electricity bills', 'insert succeeded');
+EXCEPTION WHEN insufficient_privilege THEN PERFORM pg_temp.chk(true, 'films: cannot upload electricity bills');
+END $$;
+DO $$ DECLARE n integer; BEGIN
+  IF to_regclass('electricity_bill') IS NULL THEN RETURN; END IF;
+  DELETE FROM electricity_bill; GET DIAGNOSTICS n = ROW_COUNT;
+  PERFORM pg_temp.chk(n = 0, 'films: cannot delete electricity bills', n::text || ' deleted');
+  RAISE EXCEPTION 'undo';
+EXCEPTION WHEN raise_exception THEN NULL;
 END $$;
 
 -- ---------------------------------------------------------------- deactivated user sees nothing

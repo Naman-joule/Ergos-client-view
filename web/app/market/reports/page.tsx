@@ -47,14 +47,14 @@ export default async function ObligationReportsPage({ searchParams }: { searchPa
 
   if (!view.sel) {
     return (
-      <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+      <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
         <Empty title="No plants are assigned to your account yet" icon="factory">Ask your Joulewise contact to map your plants.</Empty>
       </Shell>
     );
   }
   if ('missing' in view) {
     return (
-      <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+      <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
         <Empty title="Obligation reports aren’t set up in the database yet" icon="file">
           Run db/migrations/009_obligation_reports.sql in the Supabase SQL editor, then reload this page.
         </Empty>
@@ -92,7 +92,7 @@ export default async function ObligationReportsPage({ searchParams }: { searchPa
   );
 
   return (
-    <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+    <Shell user={user} page="reports" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
       {isAdmin && !obligationFtpConfigured() ? <Notice>Uploads and downloads are switched off: set OBLIGATION_FTP_URL on the server (a write account for the obligation folder only).</Notice> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
         clientHref={(c) => href('/market/reports', { client: c.client_id })}

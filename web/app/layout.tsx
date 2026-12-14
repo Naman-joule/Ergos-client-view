@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const theme = (await cookies()).get('ecv_theme')?.value === 'light' ? 'light' : 'dark';
+  const theme = (await cookies()).get('ecv_theme')?.value === 'dark' ? 'dark' : 'light';
   return (
     <html lang="en-IN" data-theme={theme}>
       <head>

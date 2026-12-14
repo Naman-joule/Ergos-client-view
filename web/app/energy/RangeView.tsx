@@ -44,7 +44,7 @@ export async function RangeView({ sp }: { sp: SP }) {
 
   if (!view.sel) {
     return (
-      <Shell user={user} page="energy" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+      <Shell user={user} page="energy" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
         <Empty title="No plants are assigned to your account yet" icon="factory">Ask your Joulewise contact to map your plants.</Empty>
       </Shell>
     );
@@ -64,7 +64,7 @@ export async function RangeView({ sp }: { sp: SP }) {
   const hidden = [...(data.hasSolar ? [] : ['solar', 'surplus'] as const), ...(data.hasBank ? [] : ['bank'] as const)];
 
   return (
-    <Shell user={user} page="energy" liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} dataTo={view.dataTo}>
+    <Shell user={user} page="energy" energy={period.preset === 'mtd' ? 'mtd' : period.preset === 'last7' ? 'last7' : 'custom'} liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} dataTo={view.dataTo}>
       {period.clamped ? <Notice>Ranges are limited to {HISTORY_MAX_DAYS} days. Showing {range}.</Notice> : null}
       {!t.daysWithData ? <Notice>No meter data for {sel.plant.name} between {range}. Pick another range{isInternal(user) ? ', or check that the sync is running' : ''}.</Notice> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}

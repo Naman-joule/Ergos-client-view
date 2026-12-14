@@ -35,10 +35,12 @@ function niceMax(v: number): { max: number; step: number } {
 type Layer = { key: SupplyKey; slot: string; label: string; hatch?: boolean };
 const LAYERS: Layer[] = SUPPLY_LAYERS.map((l) => ({ key: l.key, slot: l.slot, label: l.label, hatch: 'hatch' in l ? l.hatch : undefined }));
 
-export function HistoryChart({ series, days, tod, todDays, rangeLabel, hidden = [] }: {
+export function HistoryChart({ series, days, tod, todDays, rangeLabel, hidden = [], initial = 'timeline' }: {
   series: HistorySeriesProps | null; days: HistoryDayProps[]; tod: RunStats[]; todDays: number; rangeLabel: string; hidden?: SupplyKey[];
+  /** the view it opens on (the Settlement tab opens on ToD) */
+  initial?: 'timeline' | 'tod';
 }) {
-  const [view, setView] = useState<'timeline' | 'tod'>('timeline');
+  const [view, setView] = useState<'timeline' | 'tod'>(initial);
   const layers = LAYERS.filter((l) => !hidden.includes(l.key));
   return (
     <div className="ecv-hist">

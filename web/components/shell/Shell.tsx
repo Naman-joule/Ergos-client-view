@@ -11,8 +11,14 @@ import type { SessionUser } from '@/lib/auth';
 import { ago, timeState } from '@/lib/time-state';
 import { isInternal } from '@/lib/audience';
 
-export type Page = 'energy' | 'savings' | 'billing' | 'prices' | 'reports' | 'load' | 'account';
-const TITLES: Record<Page, string> = { energy: 'Energy', savings: 'Savings', billing: 'Billing & costing', prices: 'IEX prices', reports: 'IEX obligation reports', load: 'Plant load report', account: 'Your account' };
+export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'prices' | 'reports' | 'load' | 'bills' | 'account';
+/** Page titles: a lead and one word in accent, as Harmony's screen headlines do. */
+const TITLES: Record<Page, [string, string]> = {
+  overview: ['Plant', 'overview'], energy: ['Your', 'energy'], savings: ['Your', 'savings'], billing: ['Billing and', 'costing'],
+  prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
+};
+/** The Energy hub's views the sidebar lists; `energy` on a page says which one is showing. */
+export type EnergyView = 'day' | 'last7' | 'mtd' | 'custom' | 'settlement';
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || '·';
@@ -23,12 +29,14 @@ function initials(name: string) {
  *   laptop ≥ 1180  sidebar with labels
  *   tablet 600–1179  72 px icon rail
  *   phone ≤ 599  bottom tab bar in thumb reach
- * Five destinations: Energy, Savings, Billing, IEX prices, and Reports, a group with its pages (Plant load, IEX obligation).
+ * Five destinations: Energy, Savings, Billing, IEX prices, and Reports, a group with its pages (Plant load, IEX obligation, Electricity bills).
  * The top bar carries the page title and ONE time badge (live / delayed / stale). A stale sync also opens the
  * reserved notice slot under the top bar; the slot is always in the layout, so nothing below it moves.
  */
-export function Shell({ user, page, liveBlock, syncLag, themeMode, live = false, dataTo, children }: {
-  user: SessionUser; page: Page; liveBlock: number; syncLag: number | null;
+export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode, live = false, dataTo, children }: {
+  user: SessionUser; page: Page; energy?: EnergyView;
+  /** headline in place of the page's: a lead and one word in accent */
+  title?: [string, string]; liveBlock: number; syncLag: number | null;
   themeMode: 'dark' | 'light';
   /** the selected plant's latest meter reading, IST 'YYYY-MM-DD HH:MM': the badge then shows how fresh the plant's data is */
   dataTo?: string | null; live?: boolean; children: ReactNode;
@@ -36,17 +44,34 @@ export function Shell({ user, page, liveBlock, syncLag, themeMode, live = false,
   const state = timeState(syncLag);
   const internal = isInternal(user);
   const role = user.role === 'admin' ? 'Admin' : user.role === 'manager' ? 'Manager' : 'Client';
-  const items: { page: Page; href: string; icon: Parameters<typeof Icon>[0]['name']; label: string; show: boolean }[] = [
-    { page: 'energy', href: '/energy', icon: 'bolt', label: 'Energy', show: user.permissions.has('view_today') },
+  type Item = { page: Page; href: string; icon: Parameters<typeof Icon>[0]['name']; label: string; show: boolean };
+  const canEnergy = user.permissions.has('view_today');
+  const overview: Item = { page: 'overview', href: '/', icon: 'apps', label: 'Overview', show: canEnergy || user.permissions.has('view_savings') };
+  const energyViews = [
+    { key: 'day', href: '/energy', label: 'Today' },
+    { key: 'mtd', href: '/energy?preset=mtd', label: 'Month to date' },
+    { key: 'settlement', href: '/energy?view=settlement', label: 'ToD settlement' },
+  ];
+  const money: Item[] = [
     { page: 'savings', href: '/savings', icon: 'rupee', label: 'Savings', show: user.permissions.has('view_savings') },
     { page: 'billing', href: '/billing', icon: 'receipt', label: 'Billing', show: user.permissions.has('view_billing') },
+  ];
+  const market: Item[] = [
     { page: 'prices', href: '/market/prices', icon: 'antenna', label: 'IEX prices', show: user.permissions.has('view_iex') },
   ];
   // Reports: a group with its own pages, each behind its own permission
   const reports = [
-    { page: 'load' as Page, href: '/reports/plant-load', label: 'Plant load', show: user.permissions.has('view_today') },
+    { page: 'load' as Page, href: '/reports/plant-load', label: 'Plant load', show: canEnergy },
     { page: 'reports' as Page, href: '/market/reports', label: 'IEX obligation', show: user.permissions.has('view_iex') },
+    { page: 'bills' as Page, href: '/reports/bills', label: 'Electricity bills', show: user.permissions.has('view_billing') },
   ].filter((r) => r.show);
+  const link = (i: Item) => (
+    <Link key={i.page} className="eg-nav__item ecv-nav__item" href={i.href} aria-current={page === i.page ? 'page' : undefined} title={i.label}>
+      <Icon name={i.icon} size={19} /><span className="ecv-nav__label">{i.label}</span>
+    </Link>
+  );
+  const group = (label: string) => <div className="eg-overline eg-nav__group ecv-nav__group" aria-hidden="true">{label}</div>;
+  const marketShown = market.some((i) => i.show) || reports.length > 0;
   // The badge answers "how fresh is what I'm looking at?". With a plant's meter data (dataTo) that's the time of
   // its latest reading: a logger that uploads once a day is behind even when the sync is healthy. A stale sync
   // still wins, since then nothing is arriving at all.
@@ -71,11 +96,17 @@ export function Shell({ user, page, liveBlock, syncLag, themeMode, live = false,
           <span className="eg-chip ecv-side__role"><Icon name="shield" size={14} />{role}</span>
         </div>
         <nav className="eg-nav ecv-nav" aria-label="Main">
-          {items.filter((i) => i.show).map((i) => (
-            <Link key={i.page} className="eg-nav__item ecv-nav__item" href={i.href} aria-current={page === i.page ? 'page' : undefined} title={i.label}>
-              <Icon name={i.icon} size={19} /><span className="ecv-nav__label">{i.label}</span>
-            </Link>
-          ))}
+          {overview.show || canEnergy ? group('Monitor') : null}
+          {overview.show ? link(overview) : null}
+          {canEnergy ? (
+            <NavGroup label="Energy" icon={<Icon name="bolt" size={19} />} chevron={<Icon name="chevron-down" size={16} />}
+              current={page === 'energy'}
+              items={energyViews.map((v) => ({ href: v.href, label: v.label, current: page === 'energy' && energy === v.key }))} />
+          ) : null}
+          {money.some((i) => i.show) ? group('Money') : null}
+          {money.filter((i) => i.show).map(link)}
+          {marketShown ? group('Market') : null}
+          {market.filter((i) => i.show).map(link)}
           {reports.length > 1 ? (
             <NavGroup label="Reports" icon={<Icon name="file" size={19} />} chevron={<Icon name="chevron-down" size={16} />}
               current={reports.some((r) => r.page === page)}
@@ -86,11 +117,11 @@ export function Shell({ user, page, liveBlock, syncLag, themeMode, live = false,
             </Link>
           ) : null}
         </nav>
-        <div className="eg-side__foot ecv-side__foot"><b>Joulewise</b>Energy management platform</div>
+        <div className="eg-side__foot ecv-side__foot"><b>Need help?</b>Your Joulewise account manager can explain any figure.</div>
       </aside>
       <main className="eg-main" id="main">
         <header className="eg-topbar ecv-topbar">
-          <h1 className="ecv-title">{TITLES[page]}</h1>
+          <h1 className="ecv-title">{(title ?? TITLES[page])[0]} <span className="ecv-title__accent">{(title ?? TITLES[page])[1]}</span></h1>
           <div className="eg-topbar__end">
             <span className={`ecv-badge ecv-badge--${badgeState}`} role="status" aria-live="polite" title={badge.title}>
               <span className="ecv-badge__dot" aria-hidden="true" />{badge.text}

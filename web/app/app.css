@@ -661,11 +661,22 @@ body.eg-stage:has(> .ecv-screen) {
 }
 
 /* ---------------------------------------------------------------- Joulewise source colours (default palette)
-   IEX purple, solar green, banking red, surplus solar striped blue. Charts and tiles read --c-<slot>;
+   IEX purple, solar green, grid yellow, banking red, surplus solar striped blue. Charts and tiles read --c-<slot>;
    banking uses the "battery" slot and surplus the "hydro" slot. Clients on Volt / Verdant / Aurora keep theirs. */
-.ecv-grid:not(.eg-pal-volt):not(.eg-pal-verdant):not(.eg-pal-aurora) {
+/* Grid is a warm yellow: bright on the dark ground, a deeper mustard on the light one so bars still read on white. */
+:root,
+[data-theme="dark"] {
+  --jw-grid: #f2c94c;
+}
+[data-theme="light"] {
+  --jw-grid: #b08400;
+}
+.ecv-screen:not(.eg-pal-volt):not(.eg-pal-verdant):not(.eg-pal-aurora),
+.ecv-grid:not(.eg-pal-volt):not(.eg-pal-verdant):not(.eg-pal-aurora),
+.ecv-sx:not(.eg-pal-volt):not(.eg-pal-verdant):not(.eg-pal-aurora) {
   --c-iex: var(--series-gov);
   --c-solar: var(--series-iex);
+  --c-grid: var(--jw-grid);
   --c-battery: var(--negative);
   --c-hydro: var(--series-battery);
 }
@@ -2864,7 +2875,7 @@ body {
   box-shadow: inset 3px 0 0 var(--series-wind, var(--warning));
 }
 .ecv-loadm .ecv-loadm__low {
-  box-shadow: inset 3px 0 0 var(--series-grid, var(--accent));
+  box-shadow: inset 3px 0 0 var(--c-grid, var(--accent));
 }
 .ecv-loadm td a {
   color: inherit;
@@ -3854,3 +3865,710 @@ body {
 .ecv-obl-cost__src.is-trades { font-style: italic; }
 .ecv-obl-cost tfoot tr.ecv-obl-cost__extra td { font-weight: 600; }
 .ecv-obl-cost tfoot tr.ecv-obl-cost__extra td:first-child { text-align: right; white-space: nowrap; color: var(--ink-muted); font-weight: 500; }
+
+/* ---------------------------------------------------------------- Energy → Settlement (ToD slots of the bill-issue month) */
+.ecv-slotband--peak { fill: var(--warning); background: var(--warning); }
+.ecv-slotband--normal { fill: var(--ink-muted); background: var(--ink-muted); }
+.ecv-slotband--off-peak { fill: var(--c-wind, var(--series-wind)); background: var(--c-wind, var(--series-wind)); }
+.ecv-slotband--none { fill: var(--line); background: var(--line); }
+.ecv-slotshade { fill-opacity: 0.13; }
+[data-theme="light"] .ecv-slotshade { fill-opacity: 0.1; }
+.ecv-slotkey { display: inline-block; width: 12px; height: 12px; border-radius: 3px; opacity: 0.55; vertical-align: -1px; margin-right: 6px; }
+.ecv-settle-chart__demand { stroke-width: 2.4; }
+.ecv-chart-note { margin: 0; font-size: 12px; }
+.ecv-slotbar { display: flex; height: 8px; min-width: 120px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.ecv-slotbar > span { flex: 0 0 auto; }
+.ecv-slotbar__iex { background: var(--c-iex, var(--series-gov)); }
+.ecv-slotbar__solar { background: var(--c-solar, var(--series-iex)); }
+.ecv-slotbar__grid { background: var(--c-grid, var(--series-grid)); }
+.ecv-slotname { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.ecv-slotname::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--line); }
+.ecv-slotname--peak::before { background: var(--warning); }
+.ecv-slotname--normal::before { background: var(--ink-muted); }
+.ecv-slotname--off-peak::before { background: var(--c-wind, var(--series-wind)); }
+.ecv-settle-mix { display: grid; grid-template-columns: auto 1fr; gap: var(--space-4); align-items: center; }
+.ecv-settle-mix dl { display: grid; gap: 8px; margin: 0; }
+.ecv-settle-mix dl > div { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; }
+.ecv-settle-mix dt { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-muted); }
+.ecv-settle-mix dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 640px) { .ecv-settle-mix { grid-template-columns: 1fr; justify-items: center; } }
+.ecv-months--plain .ecv-month { background: var(--surface-2); border-color: var(--line); color: var(--ink-muted); }
+.ecv-months--plain .ecv-month b { color: var(--ink); }
+.ecv-months--plain .ecv-months__arrow { color: var(--ink-muted); }
+/* excess IEX / solar: hatched in the source's own colour, above the consumption marker */
+.ecv-excess-bg { fill-opacity: 0.18; }
+.ecv-excess-line { stroke-width: 2.6; }
+.ecv-excess { stroke-width: 1.2; }
+.ecv-excess--iex { stroke: var(--c-iex); }
+.ecv-excess--solar { stroke: var(--c-solar); }
+.ecv-swatch-excess--iex { background: repeating-linear-gradient(-45deg, var(--c-iex, var(--series-gov)) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--c-iex, var(--series-gov)); }
+.ecv-swatch-excess--solar { background: repeating-linear-gradient(-45deg, var(--c-solar, var(--series-iex)) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--c-solar, var(--series-iex)); }
+.ecv-slotbar__xiex { background: repeating-linear-gradient(-45deg, var(--c-iex, var(--series-gov)) 0 3px, transparent 3px 6px); }
+.ecv-slotbar__xsolar { background: repeating-linear-gradient(-45deg, var(--c-solar, var(--series-iex)) 0 3px, transparent 3px 6px); }
+.ecv-excess-cell { color: var(--warning); font-weight: 600; }
+.ecv-excess-list td.ecv-excess-none { color: var(--ink-muted); }
+
+/* ================================================================ client redesign (ergOS Harmony, light first) */
+/* Screen headline: light display weight with one word in accent, as Harmony's screens do. */
+.ecv-title {
+  font: 300 34px/40px var(--font-display, var(--font-sans));
+  letter-spacing: -0.02em;
+}
+.ecv-title__accent {
+  color: var(--accent);
+}
+/* sidebar: labelled groups (Monitor, Money, Market) */
+.ecv-nav__group {
+  padding: 16px 12px 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.ecv-nav > .ecv-nav__group:first-child {
+  padding-top: 0;
+}
+.ecv-side .eg-nav {
+  overflow-y: auto;
+  min-height: 0;
+}
+@media (max-width: 1179px) {
+  .ecv-nav__group {
+    display: none;
+  }
+  .ecv-title {
+    font-size: 28px;
+    line-height: 34px;
+  }
+}
+@media (max-width: 599px) {
+  .ecv-title {
+    font-size: 24px;
+    line-height: 30px;
+  }
+}
+
+/* ---------- Overview ---------- */
+.ecv-ov-top {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  gap: var(--space-6);
+  align-items: stretch;
+}
+.ecv-ov-top > :only-child {
+  grid-column: 1 / -1;
+}
+.ecv-ov-tiles {
+  grid-auto-rows: 1fr;
+}
+.ecv-ov-hero {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+.ecv-ov-hero__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.ecv-ov-hero__link {
+  text-decoration: none;
+  gap: 6px;
+}
+.ecv-ov-row {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  gap: var(--space-6);
+  align-items: stretch;
+}
+.ecv-ov-row > :only-child {
+  grid-column: 1 / -1;
+}
+.ecv-ov-row .eg-btn,
+.ecv-card .eg-card__head .eg-btn {
+  gap: 6px;
+}
+@media (max-width: 1100px) {
+  .ecv-ov-top,
+  .ecv-ov-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* slot bars */
+.ecv-ov-bars {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+.ecv-ov-bar {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 120px;
+  align-items: center;
+  gap: var(--space-4);
+}
+.ecv-ov-bar__label {
+  display: grid;
+  gap: 2px;
+}
+.ecv-ov-bar__label b {
+  font-weight: 600;
+  font-size: 14px;
+}
+.ecv-ov-bar__label span,
+.ecv-ov-bar__value small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.ecv-ov-bar__track {
+  display: flex;
+  height: 28px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.ecv-ov-bar__seg {
+  width: var(--w);
+  height: 100%;
+  flex: none;
+}
+.ecv-ov-bar__seg--iex,
+.ecv-ov-sw--iex { background: var(--c-iex); }
+.ecv-ov-bar__seg--solar,
+.ecv-ov-sw--solar { background: var(--c-solar); }
+.ecv-ov-bar__seg--grid,
+.ecv-ov-sw--grid { background: var(--c-grid); }
+.ecv-ov-bar__seg--excess,
+.ecv-ov-sw--excess {
+  background: repeating-linear-gradient(135deg, var(--warning, #94600a) 0 3px, transparent 3px 7px);
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+.ecv-ov-sw--excess { box-shadow: none; }
+.ecv-ov-bar__value {
+  display: grid;
+  justify-items: end;
+  font: 500 15px/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.ecv-ov-legend {
+  margin-top: var(--space-5, 20px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.ecv-ov-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 599px) {
+  .ecv-ov-bar {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .ecv-ov-bar__value {
+    grid-column: 2;
+    justify-items: start;
+  }
+}
+/* attention list */
+.ecv-ov-attn {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.ecv-ov-attn__item {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.ecv-ov-attn__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+.ecv-ov-attn__item--warning .ecv-ov-attn__icon {
+  background: var(--warning-soft, #f8edd4);
+  color: var(--warning, #94600a);
+}
+.ecv-ov-attn__item b {
+  font-weight: 600;
+  font-size: 14px;
+}
+.ecv-ov-attn__item p {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+.ecv-ov-hero__link {
+  text-decoration: none;
+  color: var(--on-folder, #fff);
+  border-color: color-mix(in srgb, var(--on-folder, #fff) 40%, transparent);
+  background: transparent;
+}
+.ecv-ov-hero__link:hover {
+  background: color-mix(in srgb, var(--on-folder, #fff) 12%, transparent);
+}
+
+/* ---------- Sign in: green brand panel + form card ---------- */
+.ecv-login__wrap {
+  width: min(1040px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+  gap: var(--space-6);
+  align-items: stretch;
+}
+.ecv-login__brand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-10, 40px) var(--space-8, 32px);
+  border-radius: var(--radius-xl, 36px);
+  color: var(--on-folder);
+  background:
+    radial-gradient(120% 90% at 0% 0%, var(--folder-hi, #418f59) 0%, transparent 60%),
+    linear-gradient(160deg, var(--folder, #2b7445), var(--folder-deep, #1f5a35));
+  box-shadow: 0 24px 60px -30px rgba(0, 11, 26, 0.45);
+}
+.ecv-login__mark,
+.ecv-login__mark i {
+  color: var(--on-folder);
+  font-size: 30px;
+}
+.ecv-login__pitch {
+  margin: var(--space-6) 0 0;
+  font: 300 44px/50px var(--font-display);
+  letter-spacing: -0.02em;
+}
+.ecv-login__pitch em {
+  font-style: normal;
+  font-weight: 500;
+}
+.ecv-login__points {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--on-folder-muted);
+}
+.ecv-login__points li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.ecv-login__points li > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--on-folder);
+}
+.ecv-login__by {
+  margin: auto 0 0;
+  font-size: 12px;
+  color: var(--on-folder-muted);
+}
+.ecv-login__wrap .ecv-login__card {
+  width: auto;
+  align-content: center;
+  padding: var(--space-10, 40px) var(--space-8, 32px);
+}
+.ecv-login__card .ecv-login__help {
+  max-width: none;
+  text-align: left;
+}
+@media (max-width: 860px) {
+  .ecv-login__wrap {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 480px;
+  }
+  .ecv-login__brand {
+    padding: var(--space-6);
+    gap: var(--space-4);
+  }
+  .ecv-login__pitch {
+    margin: 0;
+    font-size: 30px;
+    line-height: 36px;
+  }
+  .ecv-login__points,
+  .ecv-login__by {
+    display: none;
+  }
+}
+
+.ecv-card a.eg-btn,
+.ecv-ov-row a.eg-btn {
+  text-decoration: none;
+}
+
+/* ================================================================ ToD settlement (Energy → ToD settlement) */
+.ecv-sx {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.ecv-sx-download {
+  gap: 6px;
+  text-decoration: none;
+}
+/* the months strip */
+.ecv-sx-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-5, 20px) var(--space-6);
+}
+.ecv-sx-chain__arrow {
+  color: var(--ink-muted);
+  flex: none;
+}
+.ecv-sx-step {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ecv-sx-step__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ecv-sx-step .eg-overline {
+  color: var(--ink-muted);
+}
+.ecv-sx-step b {
+  display: block;
+  font: 400 20px/26px var(--font-display);
+}
+.ecv-sx-step span:not(.ecv-sx-step__icon) {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+@media (max-width: 760px) {
+  .ecv-sx-chain__arrow {
+    display: none;
+  }
+}
+/* folder and tiles */
+.ecv-sx-top {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(320px, 5fr);
+  gap: var(--space-6);
+  align-items: stretch;
+}
+@media (max-width: 1100px) {
+  .ecv-sx-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ecv-sx-tiles {
+  grid-auto-rows: 1fr;
+}
+.ecv-sx-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+}
+.ecv-sx-losses {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: var(--space-6) 0;
+}
+@media (max-width: 640px) {
+  .ecv-sx-losses {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ecv-sx-loss {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.1);
+  display: grid;
+  gap: 2px;
+}
+.ecv-sx-loss span {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-folder-muted);
+}
+.ecv-sx-loss b {
+  font: 400 20px/26px var(--font-display);
+  white-space: nowrap;
+}
+.ecv-sx-loss small {
+  font-size: 13px;
+  margin-left: 4px;
+  color: var(--on-folder-muted);
+}
+/* slot cards */
+.ecv-sx-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.ecv-sx-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ecv-sx-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+}
+.ecv-sx-legend .ecv-sx-legend__mark {
+  width: 2px;
+  height: 12px;
+  border-radius: 0;
+  background: var(--ink);
+}
+.ecv-sx-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+.ecv-sx-slot {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: var(--space-5, 20px);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.ecv-sx-slot__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ecv-sx-slot__head h3 {
+  margin: 0;
+  font: 600 17px/22px var(--font-sans);
+}
+.ecv-sx-slot__head span:not(.eg-chip) {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+.ecv-sx-slot__figs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.ecv-sx-slot__figs span {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.ecv-sx-slot__figs b {
+  font: 300 26px/32px var(--font-display);
+  white-space: nowrap;
+}
+.ecv-sx-slot__figs small {
+  font-size: 13px;
+  margin-left: 4px;
+  color: var(--ink-muted);
+}
+.ecv-sx-bar {
+  position: relative;
+  padding-top: 18px;
+}
+.ecv-sx-bar__label {
+  position: absolute;
+  top: 0;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.ecv-sx-bar__track {
+  display: flex;
+  height: 16px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.ecv-sx-bar__track span {
+  height: 100%;
+  flex: none;
+}
+.ecv-sx-bar__mark {
+  position: absolute;
+  top: 15px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.ecv-sx-seg--iex { background: var(--c-iex, var(--series-iex)); }
+.ecv-sx-seg--solar { background: var(--c-solar, var(--series-solar)); }
+.ecv-sx-seg--grid { background: var(--c-grid, var(--series-grid)); }
+.ecv-sx-seg--xiex {
+  background: repeating-linear-gradient(135deg, var(--c-iex, var(--series-iex)) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1px var(--c-iex, var(--series-iex));
+}
+.ecv-sx-seg--xsolar {
+  background: repeating-linear-gradient(135deg, var(--c-solar, var(--series-solar)) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1px var(--c-solar, var(--series-solar));
+}
+.ecv-sx-slot__rows {
+  margin: 0;
+}
+.ecv-sx-slot__rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 20px;
+}
+.ecv-sx-slot__rows dt {
+  color: var(--ink-muted);
+}
+.ecv-sx-slot__rows dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ecv-sx-slot__rows .is-warn dd {
+  color: var(--warning);
+  font-weight: 600;
+}
+/* tables: right-aligned figures, quiet headers, a second line under the row name */
+.ecv-sx-table thead th {
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+.ecv-sx-table thead th.num,
+.ecv-sx-table td.num {
+  text-align: right;
+}
+.ecv-sx-table tbody th,
+.ecv-sx-table tfoot th {
+  text-align: left;
+  font-weight: 500;
+}
+.ecv-sx-table tbody th small {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.ecv-sx-table thead th small {
+  display: block;
+}
+.ecv-sx-table tfoot th,
+.ecv-sx-table tfoot td {
+  font-weight: 600;
+  background: var(--surface-2);
+}
+
+/* ---------- Bills with excess: placeholder rows while the card streams in ---------- */
+.ecv-sx-loading { display: grid; gap: 10px; padding: 4px 0 6px; }
+.ecv-sx-loading span {
+  display: block; height: 34px; border-radius: 8px;
+  background: linear-gradient(90deg, var(--surface-2, rgba(127,127,127,.08)) 0%, var(--line, rgba(127,127,127,.16)) 50%, var(--surface-2, rgba(127,127,127,.08)) 100%);
+  background-size: 200% 100%; animation: ecv-sx-shimmer 1.4s ease-in-out infinite;
+}
+.ecv-sx-loading span:nth-child(2) { opacity: .75; } .ecv-sx-loading span:nth-child(3) { opacity: .5; }
+@keyframes ecv-sx-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .ecv-sx-loading span { animation: none; } }
+
+/* ---------- ToD consumption: surplus solar netted against grid within each slot ---------- */
+.ecv-sx-net { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); font-size: 13px; line-height: 1.5; }
+.ecv-sx-net p { margin: 0; }
+.ecv-sx-net ul { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.ecv-sx-net li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.ecv-sx-net__sum { font-variant-numeric: tabular-nums; }
+
+/* ---------- Settlement: ToD consumption netted per slot (NettedTodChart) ---------- */
+.ecv-nx-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; font-size: 12px; color: var(--ink-muted); }
+.ecv-nx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ecv-nx-sw--iex { background: var(--c-iex); }
+.ecv-nx-sw--solar { background: var(--c-solar); }
+.ecv-nx-sw--bank { background: var(--c-battery); }
+.ecv-nx-sw--grid { background: var(--c-grid); }
+.ecv-nx-sw--xiex { background: repeating-linear-gradient(135deg, var(--c-iex) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--c-iex); }
+.ecv-nx-sw--xsolar { background: repeating-linear-gradient(135deg, var(--c-solar) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--c-solar); }
+.ecv-nx__x--xiex { stroke: var(--c-iex); stroke-width: 1; }
+.ecv-nx__x--xsolar { stroke: var(--c-solar); stroke-width: 1; }
+
+/* ---------- Reports → Electricity bills ---------- */
+.ecv-billup__row { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: stretch; }
+.ecv-billup__month { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+.ecv-billup__month .eg-input { min-width: 170px; }
+.ecv-billup__drop p { margin: 0 0 4px; }
+.ecv-billup__file { display: inline-block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.ecv-billup__msg { font-size: 13px; }
+.ecv-billup__msg--ok { color: var(--positive, #178a44); }
+.ecv-billup__msg--warn { color: var(--warning, #a86b00); }
+.ecv-billup__msg--bad { color: var(--negative, #c0392b); }
+.ecv-bills__name { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ecv-bills__year th { text-align: left; font-size: 12px; letter-spacing: .04em; color: var(--ink-muted); padding-top: 14px; }
+.ecv-billdel { color: var(--negative, #c0392b); }
+@media (max-width: 640px) { .ecv-billup__row { grid-template-columns: 1fr; } }
+
+/* ---------- Overview → Consumption and settlement data ---------- */
+.ecv-pd-anchor { scroll-margin-top: 96px; margin-top: var(--ecv-gap, 16px); }
+.ecv-pd__filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin-bottom: 16px; }
+.ecv-pd__field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+.ecv-pd__field .eg-input { min-width: 150px; }
+.ecv-pd__table td:last-child .eg-chip + .eg-chip { margin-left: 4px; }
+.ecv-pd__table tfoot th, .ecv-pd__table tfoot td { font-weight: 700; border-top: 1px solid var(--line); }
+.ecv-pd__days { margin-top: 16px; }
+.ecv-pd__days > summary { cursor: pointer; font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+.ecv-pd__scroll { max-height: 520px; overflow: auto; }
+.ecv-pd__scroll thead th { position: sticky; top: 0; background: var(--surface, #fff); z-index: 1; }
+.ecv-pp { position: relative; }
+.ecv-pp__summary { list-style: none; cursor: pointer; min-width: 220px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ecv-pp__summary::-webkit-details-marker { display: none; }
+.ecv-pp__summary::after { content: '▾'; color: var(--ink-muted); }
+.ecv-pp__menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 280px; max-height: 360px; overflow: auto;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface, #fff); box-shadow: 0 12px 32px rgba(0,0,0,.14);
+  font-weight: 400; }
+.ecv-pp__all { display: flex; gap: 6px; margin-bottom: 6px; }
+.ecv-pp__client { border: 0; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.ecv-pp__client legend { font-weight: 600; font-size: 12px; color: var(--ink-muted); padding: 4px 0; }
+.ecv-pp__plant { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 2px 0; }
+.ecv-billup__have { font-size: 13px; }
+.ecv-bills td[rowspan] { vertical-align: top; }

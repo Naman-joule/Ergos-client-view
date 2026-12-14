@@ -15,7 +15,7 @@ export default async function AccountPage() {
   const { scope, lag } = await withUser(user.id, async (q) => ({ scope: await loadScope(q), lag: await syncLagMinutes(q) }));
   const role = user.role === 'admin' ? 'Admin' : user.role === 'manager' ? 'Manager' : 'Client';
   return (
-    <Shell user={user} page="account" liveBlock={currentBlock()} syncLag={lag} themeMode="dark">
+    <Shell user={user} page="account" liveBlock={currentBlock()} syncLag={lag} themeMode="light">
       <div className="ecv-stack ecv-account">
         <Card title="Your details">
           <dl className="ecv-account__dl">

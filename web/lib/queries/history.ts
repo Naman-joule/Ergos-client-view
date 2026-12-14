@@ -96,7 +96,9 @@ export interface HistoryData {
 const z = () => new Array<number>(96).fill(0);
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
-export async function loadHistory(q: Query, plantId: number, period: HistoryPeriod, opts: { detail?: boolean; todByMonth?: boolean } = {}): Promise<HistoryData> {
+/** `opts.prices: false` skips the tariff lookups (one app_bill_tariff call per day, the slowest part of the load): every
+ *  rate is null, so grid and solar costs are 0. Energy, IEX kWh and IEX landed cost don't depend on them. */
+export async function loadHistory(q: Query, plantId: number, period: HistoryPeriod, opts: { detail?: boolean; todByMonth?: boolean; prices?: boolean } = {}): Promise<HistoryData> {
   const { from, to } = period;
   const shift = meterShift();
   const today = istToday();
@@ -106,8 +108,9 @@ export async function loadHistory(q: Query, plantId: number, period: HistoryPeri
   const plantIds = [plantId, ...mappings.map((m) => m.source_plant_id)];
   const ratio = new Map(mappings.map((m) => [m.source_plant_id, Number(m.s_t_ratio) || 0]));
 
-  const [{ ok: hasSchedFn, bill: hasBillFn }] = await q<{ ok: boolean; bill: boolean }>(
-    `SELECT to_regprocedure('app_tod_schedule(integer,date)') IS NOT NULL AS ok, to_regprocedure('app_bill_tariff(integer,date)') IS NOT NULL AS bill`);
+  const [{ ok: hasSchedFn, bill: hasBillFn, days: hasDaysFn }] = await q<{ ok: boolean; bill: boolean; days: boolean }>(
+    `SELECT to_regprocedure('app_tod_schedule(integer,date)') IS NOT NULL AS ok, to_regprocedure('app_bill_tariff(integer,date)') IS NOT NULL AS bill,
+            to_regprocedure('app_bill_tariff_days(integer,date[])') IS NOT NULL AS days`);
 
   const [meter, trades, banking, statements, fallbackSched] = await Promise.all([
     // readings bucketed by their shifted IST timestamp (same as Today), per day and block
@@ -152,13 +155,20 @@ export async function loadHistory(q: Query, plantId: number, period: HistoryPeri
   // 5.78 / 6.80 / 7.82 ₹/kWh); app_bill_tariff's grid_rate adds duty, so rebuild the rate without it
   const gridExpr = (fn: string) => (fn === 'app_bill_tariff'
     ? 'CASE WHEN t.base_rate IS NULL THEN t.grid_rate ELSE t.base_rate * (1 + coalesce(t.fppca_pct, 0) / 100) END' : 't.grid_rate');
-  const lookup = (fn: string, keys: string[]) => (keys.length ? q<SchedRow>(`
+  // app_bill_tariff_days (migration 015) returns the same rows as app_bill_tariff for each day, calling it once per
+  // run of days that must price alike (about once a month) instead of once a day
+  const lookup = (fn: string, keys: string[]) => (!keys.length ? Promise.resolve([] as SchedRow[])
+    : fn === 'app_bill_tariff' && hasDaysFn ? q<SchedRow>(`
+      SELECT ${monthly ? "to_char(t.day, 'YYYY-MM')" : 't.day::text'} AS d, t.block, t.tod, ${gridExpr(fn)} AS grid_rate, t.solar_rate
+      FROM app_bill_tariff_days($1, $2::date[]) t`, [plantId, keys])
+    : q<SchedRow>(`
       SELECT ${monthly ? "to_char(k, 'YYYY-MM')" : 'k::text'} AS d, t.block, t.tod, ${gridExpr(fn)} AS grid_rate, t.solar_rate
-      FROM unnest($2::date[]) AS k CROSS JOIN LATERAL ${fn}($1, k) t`, [plantId, keys]) : Promise.resolve([] as SchedRow[]));
-  const billRows = hasBillFn ? await lookup('app_bill_tariff', keyDates) : [];
+      FROM unnest($2::date[]) AS k CROSS JOIN LATERAL ${fn}($1, k) t`, [plantId, keys]));
+  const priced = opts.prices !== false;
+  const billRows = priced && hasBillFn ? await lookup('app_bill_tariff', keyDates) : [];
   const billKeys = new Set(billRows.map((r) => r.d));
   const missing = keyDates.filter((k) => !billKeys.has(keyOf(k)));
-  const sched = hasSchedFn ? await lookup('app_tod_schedule', missing) : [];
+  const sched = priced && hasSchedFn ? await lookup('app_tod_schedule', missing) : [];
   const pricedBy = new Map<string, 'ergos' | 'fallback'>([...billKeys].map((k) => [k, 'ergos' as const]));
   for (const r of sched) if (!pricedBy.has(r.d)) pricedBy.set(r.d, 'fallback');
 

@@ -70,7 +70,7 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
 
   if (!view.sel) {
     return (
-      <Shell user={user} page="savings" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+      <Shell user={user} page="savings" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
         <Empty title="No plants are assigned to your account yet" icon="factory">Ask your Joulewise contact to map your plants.</Empty>
       </Shell>
     );

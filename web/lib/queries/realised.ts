@@ -7,6 +7,7 @@ import { summarise } from './billing';
 import { istToday } from '../time';
 import { fppaOverride, powerFactor } from '../settled';
 import { addMonths } from '../bill-month';
+import { once, tableExists } from './exists';
 
 // What Realised savings needs for a bill's consumption (open-access) month besides UPSLDC's energy account:
 //   - the DISCOM ToD tariff for that month, per 15-minute block (energy rate before duty, FPPCA %), from
@@ -95,18 +96,21 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
   const end = lastDay(month);
   const to = end > today ? today : end;
 
-  const tariffRows = await q<{ block: number; tod: string | null; base_rate: number | null; fppca_pct: number | null; src_year: number | null; src_month: number | null }>(
-    `SELECT block, tod, base_rate::float8 AS base_rate, fppca_pct::float8 AS fppca_pct, src_year, src_month
-       FROM app_bill_tariff($1, $2::date) ORDER BY block`, [plantId, `${tariffMonth}-15`]);
-  // ToD slots and rates: the bill-issue month's (consumption month + 1), straight from the tariff master
+  // ToD slots and rates: the bill-issue month's (consumption month + 1), straight from the tariff master; FPPA: the
+  // consumption month's. Both months in one query.
   const todMonth = addMonths(tariffMonth, 1);
-  const todRows = await q<{ block: number; tod: string | null; base_rate: number | null; src_year: number | null; src_month: number | null }>(
-    `SELECT block, tod, base_rate::float8 AS base_rate, src_year, src_month
-       FROM app_bill_tariff($1, $2::date) ORDER BY block`, [plantId, `${todMonth}-15`]);
+  type TRow = { m: string; block: number; tod: string | null; base_rate: number | null; fppca_pct: number | null; src_year: number | null; src_month: number | null };
+  const both = await q<TRow>(
+    `SELECT to_char(k, 'YYYY-MM') AS m, t.block, t.tod, t.base_rate::float8 AS base_rate, t.fppca_pct::float8 AS fppca_pct, t.src_year, t.src_month
+       FROM unnest($2::date[]) AS k CROSS JOIN LATERAL app_bill_tariff($1, k) t ORDER BY 1, t.block`,
+    [plantId, [`${tariffMonth}-15`, `${todMonth}-15`]]);
+  const tariffRows = both.filter((r) => r.m === tariffMonth);
+  const todRows = both.filter((r) => r.m === todMonth);
   const src = todRows.find((r) => r.src_year && r.src_month);
   const srcMonth = src ? `${src.src_year}-${String(src.src_month).padStart(2, '0')}` : null;
 
-  const history = await loadHistory(q, plantId, { from, to, preset: null, clamped: false });
+  // energy, IEX and solar only: the per-day tariff lookups aren't needed (the ToD rates come from tariffRows/todRows)
+  const history = await loadHistory(q, plantId, { from, to, preset: null, clamped: false }, { prices: false });
   const s = summarise(history.days);
   const solarUsedKwh = history.days.reduce((a, d) => a + (d.solarUsedKwh || 0), 0);
 
@@ -118,9 +122,77 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
        FROM ${buyRows('b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date')} t
       WHERE coalesce(t.cleared, 0) > 0`, [plantId, from, to]);
 
+  const obligation = (await obligationByMonth(q, plantId, from, to)).get(month) ?? emptyObligation();
+
+  // FPPCA % source, in app_bill_tariff's order (migration 008): the plant's own row for the month > a non-zero
+  // master FPPCA for its DISCOM and category > the plant's own row from up to 3 months earlier > 0.
+  // The app role can't read master_grid_discom_tariff (only app_bill_tariff, SECURITY DEFINER, can), so a non-zero
+  // FPPCA that is neither the plant's own row for the month nor its carried earlier row is the master's.
+  const [ty, tm] = tariffMonth.split('-').map(Number) as [number, number];
+  const [f] = await q<{ own: number | null; earlier: number | null; earlier_ym: string | null; name: string | null; discom: string | null }>(
+    `WITH p AS (SELECT state, discom, category_code FROM plant WHERE plant_id = $1)
+     SELECT (SELECT s.fppca_charge::float8 FROM state_grid_discom_tariff s
+              WHERE s.plant_id = $1 AND s.year = $2 AND s.month = $3 AND s.fppca_charge IS NOT NULL LIMIT 1) AS own,
+            e.fppca_charge::float8 AS earlier, e.ym AS earlier_ym,
+            (SELECT nullif(trim(concat_ws(' ', p.discom, p.category_code)), '') FROM p) AS name,
+            (SELECT p.discom FROM p) AS discom
+       FROM (SELECT 1) one
+       LEFT JOIN LATERAL (
+         SELECT s.fppca_charge, to_char(make_date(s.year, s.month, 1), 'YYYY-MM') AS ym
+           FROM state_grid_discom_tariff s
+          WHERE s.plant_id = $1 AND s.fppca_charge IS NOT NULL
+            AND make_date(s.year, s.month, 1) >= make_date($2, $3, 1) - interval '3 months'
+            AND make_date(s.year, s.month, 1) < make_date($2, $3, 1)
+          ORDER BY s.year DESC, s.month DESC LIMIT 1) e ON true`, [plantId, ty, tm]);
+  const fppaPct = tariffRows.find((r) => r.base_rate != null)?.fppca_pct ?? 0;
+  const [stateRow] = await q<{ state: string | null }>('SELECT state FROM plant WHERE plant_id = $1', [plantId]);
+  const override = fppaOverride(stateRow?.state ?? null, tariffMonth);
+  const fppa: RealisedInputs['fppa'] = override != null ? { pct: override, source: 'override', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: fppaPct }
+    : f?.own != null ? { pct: fppaPct, source: 'plant', from: tariffMonth, tariffName: f.name, tariffPct: null }
+    : fppaPct !== 0 && (f?.earlier == null || Math.abs(f.earlier - fppaPct) > 1e-9) ? { pct: fppaPct, source: 'master', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: null }
+    : f?.earlier != null ? { pct: fppaPct, source: 'plant-earlier', from: f.earlier_ym, tariffName: f.name, tariffPct: null }
+    : { pct: fppaPct, source: 'none', from: null, tariffName: f?.name ?? null, tariffPct: null };
+
+  // each block: the consumption month's ToD type and rate; the bill month's FPPA (an FPPA set in the app,
+  // lib/settled.ts FPPA_OVERRIDES, replaces the tariff's for every block)
+  const fppcaByBlock = new Map(tariffRows.map((r) => [r.block, r.fppca_pct ?? 0]));
+  const blocks = todRows.map((r) => ({ block: r.block, tod: r.tod, baseRate: r.base_rate, fppcaPct: override ?? fppcaByBlock.get(r.block) ?? fppaPct }));
+
+  return {
+    month,
+    tariff: blocks,
+    fppa,
+    powerFactor: powerFactor(stateRow?.state ?? null, month),
+    tariffMonth, todMonth,
+    tariffFrom: srcMonth && srcMonth !== todMonth ? srcMonth : null,
+    billing: {
+      daysWithData: s.daysWithData,
+      exchangeCostRs: s.exchangeCostRs, exchangeKwh: s.exchangeKwh, exchangeRate: s.exchangeRate,
+      solarKwh: s.solarKwh, solarUsedKwh, solarSurplusKwh: s.solarSurplusKwh,
+    },
+    obligation,
+    trades: { clearedKwh: t?.cleared ?? 0, avgMcp: t?.mcp ?? null, days: t?.days ?? 0, from: t?.first ?? null, to: t?.last ?? null },
+  };
+}
+
+export type Obligation = RealisedInputs['obligation'];
+
+const emptyParts = (): ObligationParts => ({ energy: 0, ctu: 0, stu: 0, distribution: 0, scheduling: 0, fees: 0, gst: 0, total: 0 });
+export const emptyObligation = (): Obligation => ({ costRs: 0, reportRs: 0, reportDays: 0, uploadedDays: 0, reportKwh: 0, parts: emptyParts(), days: [], missing: [] });
+
+/**
+ * The IEX cost from the obligation reports for every open-access month from `from` to `to` ('YYYY-MM-DD'), keyed
+ * 'YYYY-MM'. Three queries whatever the span, so the Settlement tab can price many bills without loading
+ * everything Realised savings needs.
+ */
+export function obligationByMonth(q: Query, plantId: number, from: string, to: string): Promise<Map<string, Obligation>> {
+  return once(q, `ob:${plantId}:${from}:${to}`, () => loadObligation(q, plantId, from, to));
+}
+
+async function loadObligation(q: Query, plantId: number, from: string, to: string): Promise<Map<string, Obligation>> {
   // IEX cost by day: uploaded IEX reports, else ergOS's statement (one per day, the plant's own before a portfolio's,
   // as Savings and Billing pick them), else the trades' landed cost
-  const [{ uploads }] = await q<{ uploads: boolean }>(`SELECT to_regclass('public.iex_obligation_amount') IS NOT NULL AS uploads`);
+  const uploads = await tableExists(q, 'iex_obligation_amount');
   const [dors, stmts, tradeDays] = await Promise.all([
     uploads ? q<{ d: string; markets: string; kwh: number | null; energy: number; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; gst: number; total: number }>(`
       SELECT to_char(delivery_date, 'YYYY-MM-DD') AS d, string_agg(market, ' + ' ORDER BY market) AS markets,
@@ -158,66 +230,27 @@ export async function loadRealisedInputs(q: Query, plantId: number, month: strin
       energy: r.total - (r.ctu + r.stu + r.distribution + r.scheduling + r.fees + r.igst), ctu: r.ctu, stu: r.stu,
       distribution: r.distribution, scheduling: r.scheduling, fees: r.fees, gst: r.igst, total: r.total })),
   ].sort((x, y) => x.date.localeCompare(y.date));
-  const parts: ObligationParts = { energy: 0, ctu: 0, stu: 0, distribution: 0, scheduling: 0, fees: 0, gst: 0, total: 0 };
-  for (const d of days) for (const k of Object.keys(parts) as (keyof ObligationParts)[]) parts[k] += d[k];
+  const out = new Map<string, Obligation>();
+  const get = (d: string) => {
+    const ym = d.slice(0, 7);
+    let o = out.get(ym);
+    if (!o) { o = emptyObligation(); out.set(ym, o); }
+    return o;
+  };
+  for (const d of days) {
+    const o = get(d.date);
+    o.days.push(d);
+    for (const k of Object.keys(o.parts) as (keyof ObligationParts)[]) o.parts[k] += d[k];
+    o.reportDays++;
+    if (d.source === 'report') o.uploadedDays++;
+    o.reportKwh += d.kwh;
+  }
   const reported = new Set(days.map((r) => r.date));
-  const missing = tradeDays.filter((r) => !reported.has(r.d))
-    .map((r) => ({ date: r.d, kwh: r.kwh, costRs: r.landed }));
-  const costRs = parts.total + missing.reduce((a, r) => a + r.costRs, 0);
-  const obligation: RealisedInputs['obligation'] = {
-    costRs,
-    reportRs: parts.total, reportDays: days.length, uploadedDays: dors.length,
-    reportKwh: days.reduce((a, r) => a + r.kwh, 0),
-    parts, days, missing,
-  };
-
-  // FPPCA % source, in app_bill_tariff's order (migration 008): the plant's own row for the month > a non-zero
-  // master FPPCA for its DISCOM and category > the plant's own row from up to 3 months earlier > 0.
-  // The app role can't read master_grid_discom_tariff (only app_bill_tariff, SECURITY DEFINER, can), so a non-zero
-  // FPPCA that is neither the plant's own row for the month nor its carried earlier row is the master's.
-  const [ty, tm] = tariffMonth.split('-').map(Number) as [number, number];
-  const [f] = await q<{ own: number | null; earlier: number | null; earlier_ym: string | null; name: string | null; discom: string | null }>(
-    `WITH p AS (SELECT state, discom, category_code FROM plant WHERE plant_id = $1)
-     SELECT (SELECT s.fppca_charge::float8 FROM state_grid_discom_tariff s
-              WHERE s.plant_id = $1 AND s.year = $2 AND s.month = $3 AND s.fppca_charge IS NOT NULL LIMIT 1) AS own,
-            e.fppca_charge::float8 AS earlier, e.ym AS earlier_ym,
-            (SELECT nullif(trim(concat_ws(' ', p.discom, p.category_code)), '') FROM p) AS name,
-            (SELECT p.discom FROM p) AS discom
-       FROM (SELECT 1) one
-       LEFT JOIN LATERAL (
-         SELECT s.fppca_charge, to_char(make_date(s.year, s.month, 1), 'YYYY-MM') AS ym
-           FROM state_grid_discom_tariff s
-          WHERE s.plant_id = $1 AND s.fppca_charge IS NOT NULL
-            AND make_date(s.year, s.month, 1) >= make_date($2, $3, 1) - interval '3 months'
-            AND make_date(s.year, s.month, 1) < make_date($2, $3, 1)
-          ORDER BY s.year DESC, s.month DESC LIMIT 1) e ON true`, [plantId, ty, tm]);
-  const fppaPct = tariffRows.find((r) => r.base_rate != null)?.fppca_pct ?? 0;
-  const [stateRow] = await q<{ state: string | null }>('SELECT state FROM plant WHERE plant_id = $1', [plantId]);
-  const override = fppaOverride(f?.discom ?? null, tariffMonth);
-  const fppa: RealisedInputs['fppa'] = override != null ? { pct: override, source: 'override', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: fppaPct }
-    : f?.own != null ? { pct: fppaPct, source: 'plant', from: tariffMonth, tariffName: f.name, tariffPct: null }
-    : fppaPct !== 0 && (f?.earlier == null || Math.abs(f.earlier - fppaPct) > 1e-9) ? { pct: fppaPct, source: 'master', from: tariffMonth, tariffName: f?.name ?? null, tariffPct: null }
-    : f?.earlier != null ? { pct: fppaPct, source: 'plant-earlier', from: f.earlier_ym, tariffName: f.name, tariffPct: null }
-    : { pct: fppaPct, source: 'none', from: null, tariffName: f?.name ?? null, tariffPct: null };
-
-  // each block: the consumption month's ToD type and rate; the bill month's FPPA (an FPPA set in the app,
-  // lib/settled.ts FPPA_OVERRIDES, replaces the tariff's for every block)
-  const fppcaByBlock = new Map(tariffRows.map((r) => [r.block, r.fppca_pct ?? 0]));
-  const blocks = todRows.map((r) => ({ block: r.block, tod: r.tod, baseRate: r.base_rate, fppcaPct: override ?? fppcaByBlock.get(r.block) ?? fppaPct }));
-
-  return {
-    month,
-    tariff: blocks,
-    fppa,
-    powerFactor: powerFactor(stateRow?.state ?? null, month),
-    tariffMonth, todMonth,
-    tariffFrom: srcMonth && srcMonth !== todMonth ? srcMonth : null,
-    billing: {
-      daysWithData: s.daysWithData,
-      exchangeCostRs: s.exchangeCostRs, exchangeKwh: s.exchangeKwh, exchangeRate: s.exchangeRate,
-      solarKwh: s.solarKwh, solarUsedKwh, solarSurplusKwh: s.solarSurplusKwh,
-    },
-    obligation,
-    trades: { clearedKwh: t?.cleared ?? 0, avgMcp: t?.mcp ?? null, days: t?.days ?? 0, from: t?.first ?? null, to: t?.last ?? null },
-  };
+  for (const r of tradeDays) if (!reported.has(r.d)) get(r.d).missing.push({ date: r.d, kwh: r.kwh, costRs: r.landed });
+  for (const o of out.values()) {
+    o.reportRs = o.parts.total;
+    o.costRs = o.parts.total + o.missing.reduce((a, r) => a + r.costRs, 0);
+  }
+  return out;
 }
+
