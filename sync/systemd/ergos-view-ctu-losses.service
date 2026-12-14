@@ -1,0 +1,12 @@
+# CTU (ISTS) transmission losses from Grid-India -> reporting DB (sync/ctu_losses.py). Started by the timer below.
+[Unit]
+Description=ergOS client view: CTU transmission losses from Grid-India
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker run --rm --name ergos-view-ctu-losses --network host \
+  --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:1 ctu_losses.py
+TimeoutStartSec=1200

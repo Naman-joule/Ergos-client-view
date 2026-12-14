@@ -7,6 +7,9 @@ import type { HistoryData } from './queries/history';
 import type { BillingData, BillSummary } from './queries/billing';
 import type { IexData, IexRangeData, IexRow } from './queries/iex';
 import type { PlantMonthLoad } from './queries/plant-load';
+import type { ExcessBill, SettlementData } from './queries/settlement';
+import { STU_LOSS, WHEELING_LOSS, periodLabel, pctLabel, type SettlementFigures } from './settled';
+import { monthLabel } from './bill-month';
 
 // Excel exports. Today's export and History's download are the same workbook (a one-day range for Today),
 // built from loadHistory(..., { detail: true }), so the file always matches what the pages show.
@@ -78,6 +81,78 @@ export async function historyWorkbook(data: HistoryData, meta: ExportMeta): Prom
     { sheet: 'Block-wise', data: blocks, stickyRowsCount: 4, columns: widths(13, 14, 15) },
     { sheet: 'Day-wise', data: days, stickyRowsCount: 4, columns: widths(13, 14, 17) },
     { sheet: 'ToD-wise', data: tod, stickyRowsCount: 4, columns: widths(13, 14, 14) },
+  ], { fontFamily: 'Calibri', fontSize: 11 }).toBuffer();
+}
+
+// ---------------------------------------------------------------------------- Energy → Settlement
+// The tab's own figures (loadSettlement): OA units from UPSLDC, settled after STU and wheeling losses, against the
+// consumption month's metered kWh, by ToD slot of the bill-issue month and by UPSLDC time period, plus the block
+// profile behind the Average day chart.
+
+const SLOT_NAME: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD slot' };
+
+export async function settlementWorkbook(x: SettlementData, history: ExcessBill[], meta: { plant: string; client: string; generatedAt: string }): Promise<Buffer> {
+  const oa = monthLabel(x.oaMonth), use = monthLabel(x.consumptionMonth), issue = monthLabel(x.tariffFrom ?? x.issueMonth);
+  const s = x.settlement;
+  const title: Row = [t(`${meta.plant} (${meta.client}) · ${use} bill settlement · generated ${meta.generatedAt} IST · ergOS client view`)];
+  const note: Row = [t(`OA month ${oa} (UPSLDC energy account: A = IEX, B = solar) → consumption month ${use} (meter, ${x.days.withData} days with data${x.days.partial ? `, up to ${x.days.to}` : ''}) → ToD slots of ${issue} (bill issued). `
+    + `Settled = units × (1 − ${pctLabel(STU_LOSS)} STU) × (1 − ${pctLabel(WHEELING_LOSS)} wheeling). Base kVAh = settled ÷ PF ${s.pf}. `
+    + `Settled per ToD slot (periods in a slot net): grid = max(0, consumption − settled), excess = max(0, settled − consumption), split IEX first `
+    + `(excess IEX = max(0, IEX − consumption)). Excess IEX ₹ = kWh × ${x.iex?.rate != null ? x.iex.rate.toFixed(4) : 'the IEX rate'} (IEX cost ÷ IEX settled kWh + ₹0.49 CSS).`)];
+  const iexRate = x.iex?.rate ?? null;
+  const exRs = (kwhV: number) => (kwhV > 0.5 && iexRate != null ? rs(kwhV * iexRate) : null);
+  const bold = (v: string) => ({ value: v, type: String, fontWeight: 'bold' as const });
+  const share = (f: SettlementFigures) => n(f.demandKwh > 0 ? Math.min(f.settledKwh, f.demandKwh) / f.demandKwh : null, '0.0%');
+
+  const slots: SheetData = [title, note, [], [H('ToD slot'), H('Hours'), H('UPSLDC periods'), H('IEX settled kWh'), H('Solar settled kWh'), H('Settled kWh'),
+    H('Consumption kWh'), H('IEX used kWh'), H('Solar used kWh'), H('Grid kWh'), H('Excess IEX kWh'), H('Excess IEX ₹'), H('Excess solar kWh'), H('Settled share of consumption')]];
+  const slotRow = (label: Row[number], hours: number, periodsText: string | null, r: SettlementFigures): Row => [label, n(hours, '0.00'), t(periodsText),
+    kwh(r.iexKwh), kwh(r.solarKwh), kwh(r.settledKwh), kwh(r.demandKwh), kwh(r.iexUsedKwh), kwh(r.solarUsedKwh), kwh(r.gridKwh),
+    kwh(r.excessIexKwh), exRs(r.excessIexKwh), kwh(r.excessSolarKwh), share(r)];
+  for (const r of s.slots) slots.push(slotRow(t(SLOT_NAME[r.slot] ?? r.slot), r.hours, r.periods.map(periodLabel).join(', '), r));
+  const tt = s.total;
+  slots.push(slotRow(bold('Total'), s.slots.reduce((a, r) => a + r.hours, 0), null, tt));
+
+  const mwh3 = (v: number) => n(v, '#,##0.000');
+  const periods: SheetData = [title, note, [], [H('UPSLDC time period'), H('ToD slot'), H('Runs into another slot'), H('IEX (A) MWh'), H('Solar (B) MWh'), H('Total (C) MWh'),
+    H('STU loss kWh'), H('Wheeling loss kWh'), H('IEX settled kWh'), H('Solar settled kWh'), H('Settled kWh'), H('Base kVAh'),
+    H('Consumption kWh'), H('Settled − consumption kWh (periods in a slot net; see By ToD slot)')]];
+  for (const p of s.periods) {
+    periods.push([t(periodLabel(p.label)), t(p.tod || null), t(p.mixed ? 'yes (priced on the slot it starts in)' : null), mwh3(p.aMwh), mwh3(p.bMwh), mwh3(p.cMwh),
+      kwh(p.stuLossKwh), kwh(p.wheelingLossKwh), kwh(p.iexKwh), kwh(p.solarKwh), kwh(p.settledKwh), kwh(p.baseKvah),
+      kwh(p.demandKwh), kwh(p.netKwh)]);
+  }
+  periods.push([bold('Total'), null, null, mwh3(tt.aMwh), mwh3(tt.bMwh), mwh3(tt.cMwh), kwh(tt.stuLossKwh), kwh(tt.wheelingLossKwh),
+    kwh(tt.iexKwh), kwh(tt.solarKwh), kwh(tt.settledKwh), kwh(tt.baseKvah), kwh(tt.demandKwh), kwh(tt.settledKwh - tt.demandKwh)]);
+
+  const days = Math.max(x.days.withData, 1);
+  const blocks: SheetData = [title, [t(`Consumption summed over ${use} per 15-minute block; settled IEX and solar spread evenly over each UPSLDC period's blocks. Average kW = kWh ÷ ${days} days × 4.`)], [],
+    [H('Block'), H('From'), H('To'), H('ToD slot'), H('Consumption kWh (month)'), H('IEX settled kWh (month)'), H('Solar settled kWh (month)'),
+      H('Average consumption kW'), H('Average IEX settled kW'), H('Average solar settled kW')]];
+  for (let i = 0; i < 96; i++) {
+    const dem = x.demandByBlock[i] ?? 0, ix = x.settledBlocks.iex[i] ?? 0, so = x.settledBlocks.solar[i] ?? 0;
+    blocks.push([n(i + 1), t(blockStart(i + 1)), t(blockEnd(i + 1)), t(x.slotByBlock[i] ?? null), kwh(dem), kwh(ix), kwh(so),
+      kwh((dem / days) * 4), kwh((ix / days) * 4), kwh((so / days) * 4)]);
+  }
+
+  const hist: SheetData = [[t(`${meta.plant} (${meta.client}) · every bill with a UPSLDC energy account · generated ${meta.generatedAt} IST`)],
+    [t('Excess = settled units beyond the ToD slot\'s consumption, summed over the slots; IEX is set against consumption first. Provisional: the consumption month is still running.')], [],
+    [H('Bill'), H('OA month'), H('Status'), H('Days with meter data'), H('Consumption kWh'), H('Settled kWh'), H('Grid kWh'),
+      H('Excess IEX kWh'), H('Excess IEX ₹'), H('Excess solar kWh'), H('ToD slots with excess')]];
+  for (const b of history) {
+    hist.push([t(monthLabel(b.bill)), t(monthLabel(b.oaMonth)),
+      t(!b.daysWithData ? 'No meter data' : b.partial ? `Provisional (consumption to ${b.daysTo ?? '—'})` : 'Final'), n(b.daysWithData),
+      kwh(b.daysWithData ? b.consumptionKwh : null), kwh(b.settledKwh), kwh(b.daysWithData ? b.gridKwh : null),
+      kwh(b.excessIexKwh), b.excessIexKwh > 0.5 ? rs(b.excessIexRs) : null, kwh(b.excessSolarKwh),
+      t(b.slots.map((x) => SLOT_NAME[x] ?? x).join(', ') || null)]);
+  }
+
+  const widths = (first: number, rest: number, count: number) => [{ width: first }, ...Array.from({ length: count }, () => ({ width: rest }))];
+  return writeXlsxFile([
+    { sheet: 'By ToD slot', data: slots, stickyRowsCount: 4, columns: [{ width: 13 }, { width: 8 }, { width: 40 }, ...Array.from({ length: 11 }, () => ({ width: 15 }))] },
+    { sheet: 'By time period', data: periods, stickyRowsCount: 4, columns: [{ width: 16 }, { width: 11 }, { width: 18 }, ...Array.from({ length: 12 }, () => ({ width: 15 }))] },
+    { sheet: 'Block-wise consumption', data: blocks, stickyRowsCount: 4, columns: widths(8, 16, 9) },
+    { sheet: 'Bills with excess', data: hist, stickyRowsCount: 4, columns: [{ width: 16 }, { width: 16 }, { width: 30 }, ...Array.from({ length: 7 }, () => ({ width: 15 })), { width: 22 }] },
   ], { fontFamily: 'Calibri', fontSize: 11 }).toBuffer();
 }
 

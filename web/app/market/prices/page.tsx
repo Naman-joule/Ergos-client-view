@@ -74,7 +74,7 @@ export default async function IexPricesPage({ searchParams }: { searchParams: Pr
     ? <DayPager date={view.from} today={today} max={max} hrefFor={(d) => href('/market/prices', { date: d !== defaultDay ? d : null })} /> : null;
 
   return (
-    <Shell user={user} page="prices" liveBlock={currentBlock()} syncLag={r.lag} themeMode="dark">
+    <Shell user={user} page="prices" liveBlock={currentBlock()} syncLag={r.lag} themeMode="light">
       {!range.latest ? <Notice>IEX market prices haven’t been synced yet. They appear once the sync has IEX_DATABASE_URL and has run.</Notice> : null}
       {range.latest && !hasData ? <Notice>No IEX prices for {label}. Prices are available from {formatDate(range.earliest!)} to {formatDate(range.latest)}.</Notice> : null}
       {view.mode === 'range' && view.clamped ? <Notice>Ranges are limited to {IEX_MAX_DAYS} days. Showing {label}.</Notice> : null}

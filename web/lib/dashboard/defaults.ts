@@ -3,7 +3,7 @@ import type { DashboardSpec } from './schema.ts';
 /** Built-in layout, used when neither the client nor the global config is published. */
 export const DEFAULT_SPEC: DashboardSpec = {
   version: 1,
-  theme: { palette: 'harmony', mode: 'dark' },
+  theme: { palette: 'harmony', mode: 'light' },
   pages: {
     today: {
       widgets: [

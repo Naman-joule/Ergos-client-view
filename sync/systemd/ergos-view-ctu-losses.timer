@@ -1,0 +1,12 @@
+# Every 3 hours at :23 (server time). Each run re-reads the last few weeks of notices; a week is written only when new or changed.
+[Unit]
+Description=ergOS client view: CTU transmission losses, every 3 hours
+
+[Timer]
+OnCalendar=*-*-* 00/3:23:00
+Unit=ergos-view-ctu-losses.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

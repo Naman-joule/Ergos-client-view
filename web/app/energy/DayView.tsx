@@ -43,7 +43,7 @@ export async function DayView({ sp }: { sp: SP }) {
 
   if (!view.sel) {
     return (
-      <Shell user={user} page="energy" liveBlock={currentBlock()} syncLag={view.lag} themeMode="dark">
+      <Shell user={user} page="energy" energy="day" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
         <Empty title="No plants are assigned to your account yet" icon="factory">Ask your Joulewise contact to map your plants.</Empty>
       </Shell>
     );
@@ -56,7 +56,7 @@ export async function DayView({ sp }: { sp: SP }) {
   };
 
   return (
-    <Shell user={user} page="energy" liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} live={date === today} dataTo={view.dataTo}>
+    <Shell user={user} page="energy" energy="day" liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} live={date === today} dataTo={view.dataTo}>
       {loaded.error && user.permissions.has('manage_dashboards') ? <Notice>{loaded.error}</Notice> : null}
       {fellBack ? <Notice>No readings for today yet for {sel.plant.name}. Showing the latest day with data, {formatDateLong(date)}.</Notice> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}

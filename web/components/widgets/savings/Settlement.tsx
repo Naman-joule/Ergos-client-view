@@ -5,7 +5,7 @@ import { inr, rupeeParts, rupees } from '@/lib/format';
 import { monthLabel } from '@/lib/bill-month';
 import {
   CSS_RATE, DUTY, POWER_FACTOR, SOLAR_RATE, STU_LOSS, WHEELING_LOSS, keepFactor, pctLabel, periodBlocks, periodLabel,
-  realisedSavings, settle, type SavingsPeriodIn,
+  realisedSavings, settle, todName, type SavingsPeriodIn,
 } from '@/lib/settled';
 import { formatRange } from '@/lib/time';
 import { Card } from '../../ui/Card';
@@ -14,6 +14,8 @@ import { Folder, Sheet } from '../../ui/Folder';
 import { Icon } from '../../ui/Icon';
 import { Track } from '../../ui/Track';
 import { InfoTip } from '../../ui/InfoTip';
+import { MonthChain } from './MonthChain';
+import { periodTariff } from '@/lib/realised-bill';
 
 const mwh = (v: number | null) => (v == null ? '—' : inr(v, 3));
 const kwh = (v: number | null) => (v == null ? '—' : inr(Math.round(v)));
@@ -45,18 +47,7 @@ function Info({ label, tone, children }: { label: string; place?: Place; tone?: 
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="ecv-info__mono">{children}</span>;
 
-const todName = (tod: string | null) => (tod ?? '').replace(/_\d+$/, '').replace(/_/g, '-').toLowerCase().replace(/^offpeak$/, 'off-peak');
 
-/** The ToD energy rate and FPPCA % for a UPSLDC time period, straight from the tariff master for the bill-issue
- *  month, never averaged: the ToD slot the period starts in. When the period runs into another slot (`mixed`,
- *  e.g. 10–19 under the winter slots, normal to 17:00 then peak), the starting slot's rate still prices all of it. */
-function periodTariff(timePeriod: string, inputs: RealisedInputs | null): { todRate: number | null; fppaPct: number; tod: string; mixed: boolean } {
-  const byBlock = new Map((inputs?.tariff ?? []).filter((t) => t.baseRate != null).map((t) => [t.block, t]));
-  const rows = periodBlocks(timePeriod).map((b) => byBlock.get(b)).filter((t) => t != null);
-  if (!rows.length) return { todRate: null, fppaPct: 0, tod: '', mixed: false };
-  const first = rows[0]!;
-  return { todRate: first.baseRate!, fppaPct: first.fppcaPct, tod: todName(first.tod), mixed: rows.some((t) => Math.abs(t.baseRate! - first.baseRate!) > 1e-9) };
-}
 
 /**
  * Realised savings for one bill, from UPSLDC's open-access energy account for its OA month:
@@ -165,25 +156,11 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
                 : <>Final grid {rs(sv.finalGridCostRs)} − solar {rs(sv.solarCostRs)} − IEX {rs(iexCost)}</>}
             </p>
           </div>
-          <div className="ecv-months">
-            <div className="ecv-month">
-              <span className="ecv-month__kicker">OA month</span>
-              <b>{useMonth}</b>
-              <span>{formatRange(consumption.from, consumption.to)} · power drawn</span>
-            </div>
-            <span className="ecv-months__arrow" aria-hidden="true"><Icon name="arrow-right" size={22} /></span>
-            <div className="ecv-month">
-              <span className="ecv-month__kicker">Consumption month</span>
-              <b>{billMonth}</b>
-              <span>DISCOM bill that settles {useShort}</span>
-            </div>
-            <span className="ecv-months__arrow" aria-hidden="true"><Icon name="arrow-right" size={22} /></span>
-            <div className="ecv-month">
-              <span className="ecv-month__kicker">Bill issued</span>
-              <b>{todMonth}</b>
-              <span>{issueShort}’s ToD slots and rates</span>
-            </div>
-          </div>
+          <MonthChain steps={[
+            { kicker: 'OA month', month: useMonth, note: `${formatRange(consumption.from, consumption.to)} · power drawn` },
+            { kicker: 'Consumption month', month: billMonth, note: `DISCOM bill that settles ${useShort}` },
+            { kicker: 'Bill issued', month: todMonth, note: `${issueShort}’s ToD slots and rates` },
+          ]} />
           {sv.finalGridCostRs
             ? <Track value={paidRs / sv.finalGridCostRs}
                 left={`Paid ${rs(paidRs)}`} leftNote="Solar and IEX"

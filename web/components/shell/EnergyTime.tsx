@@ -6,7 +6,7 @@ import { addDays } from '@/lib/time';
  * source of truth and Back/Forward work. Same control on every screen size (it scrolls sideways on phones).
  */
 export function EnergyModes({ client, plant, mode, date, today }: {
-  client: number; plant: number; mode: 'day' | 'last7' | 'mtd' | 'custom'; date: string; today: string;
+  client: number; plant: number; mode: 'day' | 'last7' | 'mtd' | 'custom' | 'settlement'; date: string; today: string;
 }) {
   const base = { client, plant };
   const opts = [
@@ -14,6 +14,8 @@ export function EnergyModes({ client, plant, mode, date, today }: {
     { key: 'last7', label: '7 days', to: href('/energy', { ...base, preset: 'last7' }) },
     { key: 'mtd', label: 'Month to date', to: href('/energy', { ...base, preset: 'mtd' }) },
     { key: 'custom', label: 'Range', to: href('/energy', { ...base, from: addDays(date, -29), to: date }) },
+    // IEX and solar from the OA month, settled against the next month's consumption by ToD slot
+    { key: 'settlement', label: 'Settlement', to: href('/energy', { ...base, view: 'settlement' }) },
   ] as const;
   return (
     <nav className="eg-seg eg-seg--glass ecv-modes" aria-label="Time range">
