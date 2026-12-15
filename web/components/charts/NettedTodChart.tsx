@@ -3,8 +3,8 @@ import { useId, useState } from 'react';
 import { inr, rupees } from '@/lib/format';
 import type { NettedSlot } from '@/lib/settled';
 
-// The consumption month's metered energy by the bill's ToD slots, netted over the month the way the bill settles a
-// slot (lib/settled.ts netMeteredSlot): IEX first, then solar, banking as drawn; grid is what's left; what's beyond
+// The consumption month's metered energy by the bill's ToD windows, netted over the month the way the bill settles a
+// window (lib/settled.ts netMeteredSlot): IEX first, then solar, banking as drawn; grid is what's left; what's beyond
 // the whole slot's consumption is excess. Same look as Energy → Month to date's ToD view (one bar per window, width
 // its duration, height average kW, demand dotted), but no surplus solar sits next to grid in the same slot: that
 // surplus has covered the grid. A slot that runs past midnight is drawn as two bars and read as one.
@@ -46,8 +46,8 @@ export function NettedTodChart({ slots, days }: { slots: NettedSlotProps[]; days
     { key: 'solar', label: 'Solar used', kwh: s.n.solarUsedKwh, cls: 'f-solar', note: s.n.solarKwh > EPS ? `of ${energy(s.n.solarKwh)} generated` : undefined },
     { key: 'bank', label: 'Banking', kwh: s.n.bankKwh, cls: 'f-battery' },
     { key: 'grid', label: 'Grid', kwh: s.n.gridKwh, cls: 'f-grid', note: s.gridRate != null && s.n.gridKwh > EPS ? `@ ₹${s.gridRate.toFixed(2)}/kWh` : undefined },
-    { key: 'xiex', label: 'Excess IEX', kwh: s.n.excessIexKwh, fill: hatch('iex'), note: 'beyond the slot’s consumption' },
-    { key: 'xsolar', label: 'Excess solar', kwh: s.n.excessSolarKwh, fill: hatch('solar'), note: 'beyond the slot’s consumption' },
+    { key: 'xiex', label: 'Excess IEX', kwh: s.n.excessIexKwh, fill: hatch('iex'), note: 'beyond the window’s consumption' },
+    { key: 'xsolar', label: 'Excess solar', kwh: s.n.excessSolarKwh, fill: hatch('solar'), note: 'beyond the window’s consumption' },
   ];
   const avgKw = (kwh: number, s: NettedSlotProps) => (s.hours > 0 && days > 0 ? kwh / (s.hours * days) : 0);
   const peak = Math.max(1, ...slots.flatMap((s) => [avgKw(layersOf(s).reduce((t, l) => t + l.kwh, 0), s), avgKw(s.n.demandKwh, s)]));
@@ -68,7 +68,7 @@ export function NettedTodChart({ slots, days }: { slots: NettedSlotProps[]; days
         <div className="eg-readout__when">
           <b>{active.name} · {active.window}</b>
           <span>{inr(active.hours, active.hours % 1 ? 2 : 0)} h · {days} day{days === 1 ? '' : 's'} · netted over the month{pinned === activeIdx ? ' · pinned' : ''}</span>
-          {pinned !== null ? <button type="button" className="ecv-tod__unpin" onClick={() => setPinned(null)} aria-label="Unpin slot">×</button> : null}
+          {pinned !== null ? <button type="button" className="ecv-tod__unpin" onClick={() => setPinned(null)} aria-label="Unpin window">×</button> : null}
         </div>
         <div className="eg-readout__items">
           <div className="eg-readout__item">
@@ -92,7 +92,7 @@ export function NettedTodChart({ slots, days }: { slots: NettedSlotProps[]; days
       </div>
 
       <svg className="eg-svg ecv-tod__svg" viewBox={`0 0 ${W} ${H}`} role="img"
-        aria-label="Consumption by the bill's ToD slots, netted over the month: average kW per slot, stacked by source"
+        aria-label="Consumption by the bill's ToD windows, netted over the month: average kW per window, stacked by source"
         onMouseLeave={() => setHover(null)}>
         <defs>
           {(['iex', 'solar'] as const).map((k) => (

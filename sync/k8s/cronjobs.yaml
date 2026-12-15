@@ -1,4 +1,5 @@
-# Secret "ergos-view-sync" must hold ERGOS_DATABASE_URL and TARGET_DATABASE_URL
+# Secret "ergos-view-sync" must hold ERGOS_DATABASE_URL and TARGET_DATABASE_URL (and, for the bill reader,
+# ELECTRICITY_BILL_FTP_URL and ANTHROPIC_API_KEY)
 # (and optionally MASTER_DATABASE_URL and IEX_DATABASE_URL, read-only users on the regulatory master and IEX DBs)
 # (optionally SYNC_WINDOW_DAYS, SYNC_STALE_MINUTES). Create it with kubectl, never commit it:
 #   kubectl create secret generic ergos-view-sync --from-env-file=sync/.env
@@ -144,6 +145,37 @@ spec:
               image: ergos-view-sync:2
               imagePullPolicy: IfNotPresent
               command: ["python", "ctu_losses.py"]
+              envFrom: [{ secretRef: { name: ergos-view-sync } }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }
+---
+# DISCOM bills (sync/bill_reader.py, tables electricity_bill_reading and electricity_bill_reading_tod): every 3 hours,
+# Claude reads each bill month whose files are new or changed since its last reading. Most runs find nothing to do.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ergos-view-bill-reader
+spec:
+  schedule: "41 */3 * * *"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+          containers:
+            - name: bill-reader
+              image: ergos-view-sync:2
+              imagePullPolicy: IfNotPresent
+              command: ["python", "bill_reader.py"]
               envFrom: [{ secretRef: { name: ergos-view-sync } }]
               resources:
                 requests: { cpu: 50m, memory: 128Mi }

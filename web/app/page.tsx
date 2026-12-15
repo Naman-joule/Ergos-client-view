@@ -1,4 +1,4 @@
-import { Suspense, type CSSProperties } from 'react';
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
@@ -9,15 +9,19 @@ import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
 import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
 import { loadRealisedInputs } from '@/lib/queries/realised';
-import { loadExcessHistory, loadSettlement, type ExcessBill } from '@/lib/queries/settlement';
+import {
+  bucketMonths, loadExcessHistory, loadOaBuckets, loadSettlement, type ExcessBill, type OaBucketsData,
+} from '@/lib/queries/settlement';
 import { MAX_RANGE_DAYS, dataRange, parsePlantIds } from '@/lib/queries/plant-days';
+import { MAX_BLOCK_MONTHS, billMonths } from '@/lib/queries/plant-tod';
 import { PlantPicker } from '@/components/widgets/overview/PlantPicker';
+import { OaBuckets } from '@/components/widgets/overview/OaBuckets';
 import { PlantData, PlantDataLoading } from './PlantData';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
 import { currentBlock, istToday } from '@/lib/time';
 import { inr, rupeeParts, rupees } from '@/lib/format';
-import { href, type SP } from '@/lib/page-params';
+import { href, one, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
 import { Card } from '@/components/ui/Card';
@@ -35,12 +39,13 @@ const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oc
 const dayMon = (d: string) => `${Number(d.slice(8, 10))} ${MON3[Number(d.slice(5, 7)) - 1]}`;
 const mwh = (kwh: number) => inr(kwh / 1000, 2);
 const kwh = (v: number) => inr(Math.round(v));
-const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD slot' };
+const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD window' };
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const EPS = 0.5;
 
 /**
  * Overview: the client's home. One plant at a glance: the latest realised savings (the folder), this month's bill
- * so far (consumption, OA settled, grid, excess IEX), the bill so far by ToD slot, what needs attention, and the
+ * so far (consumption, OA used, grid, excess IEX), the bill so far by ToD slot, what needs attention, and the
  * recent bills. Every figure links to the page that works it out.
  */
 export default async function OverviewPage({ searchParams }: { searchParams: Promise<SP> }) {
@@ -53,6 +58,9 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const today = istToday();
   const current = today.slice(0, 7);
+  // the OA buckets' consumption month (?ob=YYYY-MM): this month unless a past one is picked
+  const obAsked = one(sp.ob);
+  const ob = obAsked && MONTH.test(obAsked) && obAsked < current ? obAsked : current;
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -66,6 +74,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       latestEnergyAccountMonth(q, plantId),
       canEnergy ? loadSettlement(q, plantId, billFor('realised', current, today)) : Promise.resolve(null),
     ]);
+    // OA buckets: this month's (from the settlement already read; also feeds the tiles) and the picked month's
+    const [nowBuckets, months] = canEnergy && now ? await Promise.all([
+      loadOaBuckets(q, plantId, current, { account: now.account, demandByBlock: now.demandByBlock,
+        withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null }),
+      bucketMonths(q, plantId),
+    ]) : [null, canEnergy ? await bucketMonths(q, plantId) : []];
+    const picked: OaBucketsData | null = ob === current ? nowBuckets : canEnergy ? await loadOaBuckets(q, plantId, ob) : null;
+    const iexRate = now?.iex?.rate ?? null;
     // the latest bill with a UPSLDC account, priced as the Savings page prices it
     let saved = null;
     if (canSavings && latestAccount) {
@@ -79,7 +95,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         }
       }
     }
-    return { scope, sel, lag, dataTo, latestAccount, now, saved } as const;
+    return { scope, sel, lag, dataTo, latestAccount, now, saved, nowBuckets, months, picked, iexRate } as const;
   });
 
   if (!view.sel) {
@@ -89,7 +105,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Shell>
     );
   }
-  const { sel, now, saved, dataTo } = view;
+  const { sel, now, saved, dataTo, nowBuckets, months, picked, iexRate } = view;
   // started now, awaited by the two cards that need it, each inside its own Suspense
   const history: Promise<ExcessBill[]> = canEnergy
     ? withUser(user.id, (q) => loadExcessHistory(q, sel.plant.plant_id)) : Promise.resolve([]);
@@ -99,7 +115,10 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const asked = parsePlantIds(sp.dp).filter((id) => view.scope.plants.some((p) => p.plant_id === id));
   const dataPlants = asked.length ? asked : [sel.plant.plant_id];
   const range = dataRange(sp.dfrom, sp.dto, today);
-  const csvHref = href('/api/export/plant-data', { plants: dataPlants.join(','), from: range.from, to: range.to });
+  const exportHref = href('/api/export/plant-data', { plants: dataPlants.join(','), from: range.from, to: range.to });
+  const exportBills = billMonths(range.from, range.to);
+  const blocksFit = dataPlants.length * exportBills.length <= MAX_BLOCK_MONTHS;
+  const exportSpan = exportBills.length === 1 ? `the ${monthLabel(exportBills[0]!)} bill` : `the ${monthLabel(exportBills[0]!)} to ${monthLabel(exportBills[exportBills.length - 1]!)} bills`;
   const pickerPlants = view.scope.plants.map((p) => ({
     id: p.plant_id, name: p.name ?? `Plant ${p.plant_id}`, clientId: p.client_id!,
     client: view.scope.clients.find((c) => c.client_id === p.client_id)?.name ?? '',
@@ -111,15 +130,24 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const t = now?.settlement.total;
   const noMeter = !now || now.days.withData === 0;
   const daysNote = now && now.days.withData ? `to ${dayMon(now.days.to)}` : 'no meter data yet';
-  const excessIexRs = t && now?.iex?.rate != null ? t.excessIexKwh * now.iex.rate : null;
+  // OA used, grid and excess as the bill nets them: per DISCOM ToD window (the buckets), IEX first, so the tiles tie
+  // to the bucket card: consumption − OA used = grid, and OA delivered − OA used = what the buckets still hold
+  const bt = nowBuckets?.total;
+  const iexUsedKwh = bt?.iexUsedKwh ?? t?.iexUsedKwh ?? 0;
+  const solarUsedKwh = bt?.solarUsedKwh ?? t?.solarUsedKwh ?? 0;
+  const oaUsedKwh = iexUsedKwh + solarUsedKwh;
+  const gridKwh = bt?.gridKwh ?? t?.gridKwh ?? 0;
+  const excessIexKwh = bt?.iexLeftKwh ?? t?.excessIexKwh ?? 0;
+  const excessSolarKwh = bt?.solarLeftKwh ?? t?.excessSolarKwh ?? 0;
+  const excessIexRs = iexRate != null ? excessIexKwh * iexRate : null;
 
   // ---- what needs attention
   const items: Item[] = [];          // this month's: before the past bills' items
   const later: Item[] = [];          // data and account notices: after them
-  if (t && !noMeter && t.excessIexKwh > EPS) {
+  if (t && !noMeter && excessIexKwh > EPS) {
     items.push({ tone: 'warning', icon: 'exchange', title: `Excess IEX on the ${billLabel} bill so far`,
-      body: `${kwh(t.excessIexKwh)} kWh${excessIexRs != null ? ` (${rupees(excessIexRs)})` : ''} settled beyond consumption. Provisional until the month ends.`,
-      href: settleHref(), cta: 'See by ToD slot' });
+      body: `${kwh(excessIexKwh)} kWh${excessIexRs != null ? ` (${rupees(excessIexRs)})` : ''} settled beyond consumption. Provisional until the month ends.`,
+      href: settleHref(), cta: 'See by ToD window' });
   }
   const billItems = (bills: ExcessBill[]): Item[] => bills.filter((h) => !h.partial && h.excessIexKwh > EPS).slice(0, 2).map((b) => ({
     tone: 'warning', icon: 'receipt', title: `${monthLabel(b.bill)} bill had excess IEX`,
@@ -183,26 +211,49 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           <div className="ecv-tiles ecv-ov-tiles">
             <StatTile series="demand" label="Consumption so far" icon="gauge" date={`${billLabel} · ${daysNote}`}
               value={t && !noMeter ? mwh(t.demandKwh) : '—'} unit="MWh" />
-            <StatTile series="iex" label="OA settled" icon="exchange" date={now ? `${monthLabel(now.oaMonth)} IEX and solar` : `${monthLabel(lastOa)} OA`}
-              value={t ? mwh(t.settledKwh) : '—'} unit="MWh"
-              foot={t ? `IEX ${mwh(t.iexKwh)} · solar ${mwh(t.solarKwh)}` : 'Account not loaded yet'} />
+            <StatTile series="iex" label={noMeter ? 'OA delivered' : 'OA used so far'} icon="exchange"
+              date={!now || !t ? `${monthLabel(lastOa)} OA` : noMeter ? `${monthLabel(now.oaMonth)} IEX and solar`
+                : `of ${mwh(t.settledKwh)} MWh delivered for ${monthLabel(now.oaMonth)}`}
+              value={t ? mwh(noMeter ? t.settledKwh : oaUsedKwh) : '—'} unit="MWh"
+              foot={t ? `IEX ${mwh(noMeter ? t.iexKwh : iexUsedKwh)} · solar ${mwh(noMeter ? t.solarKwh : solarUsedKwh)}` : 'Account not loaded yet'} />
             <StatTile series="grid" label="Grid after settlement" icon="tower" date="Drawn from the DISCOM"
-              value={t && !noMeter ? mwh(t.gridKwh) : '—'} unit="MWh" />
+              value={t && !noMeter ? mwh(gridKwh) : '—'} unit="MWh" />
             <StatTile series="iex" label="Excess IEX" icon="bell" date="Settled beyond consumption"
-              value={t && !noMeter ? mwh(t.excessIexKwh) : '—'} unit="MWh"
-              foot={excessIexRs != null ? rupees(excessIexRs) : t && !noMeter && t.excessSolarKwh > EPS ? `Excess solar ${mwh(t.excessSolarKwh)} MWh` : undefined}
+              value={t && !noMeter ? mwh(excessIexKwh) : '—'} unit="MWh"
+              foot={excessIexRs != null && excessIexKwh > EPS ? rupees(excessIexRs) : t && !noMeter && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined}
               footChip={now?.days.partial ? <Chip tone="warning">Provisional</Chip> : undefined} />
           </div>
         ) : null}
       </div>
 
-      <div className="ecv-ov-row">
+      <div className="ecv-ov-row ecv-ov-row--stack">
         {canEnergy ? (
-          <Card title={`${billLabel} bill so far, by ToD slot`}
-            sub={now ? `${monthLabel(now.oaMonth)} OA power settled against ${billLabel}’s consumption · MWh` : `Waiting for ${monthLabel(lastOa)}’s UPSLDC account`}
-            actions={<Link className="eg-btn eg-btn--sm" href={settleHref()}>ToD settlement<Icon name="arrow-right" size={14} /></Link>}>
-            {now && !noMeter ? <SlotBars slots={now.settlement.slots} /> : <p className="eg-muted">Nothing to settle yet.</p>}
-          </Card>
+          <section id="oa-buckets" className="ecv-pd-anchor">
+            <Card title={`${monthLabel(ob)} consumption: ${monthLabel(addMonths(ob, -1))} OA energy used`}
+              sub={picked
+                ? <>Each bucket stores its ToD window’s IEX and solar; the pipes fill that window’s consumption, IEX first, and the grid covers the rest · {picked.source === 'bill'
+                  ? `from DISCOM bill${picked.bill?.no ? ` ${picked.bill.no}` : ''}`
+                  : 'plant meter'}{picked.days.partial
+                  ? <> · <Chip tone="warning">Provisional{picked.days.to ? ` · to ${dayMon(picked.days.to)}` : ''}</Chip></> : null}</>
+                : `Waiting for ${monthLabel(addMonths(ob, -1))}’s UPSLDC account`}
+              actions={<>
+                {months.length > 1 ? (
+                  <form className="ecv-ov-bk__pick" method="get" action="/#oa-buckets">
+                    <input type="hidden" name="client" value={sel.client.client_id} />
+                    <input type="hidden" name="plant" value={sel.plant.plant_id} />
+                    <select className="ecv-monthsel" name="ob" defaultValue={ob} aria-label="Consumption month">
+                      {(months.includes(ob) ? months : [ob, ...months]).map((m) => <option key={m} value={m}>{monthLabel(m)}{m === current ? ' (so far)' : ''}</option>)}
+                    </select>
+                    <button type="submit" className="eg-btn eg-btn--sm">Show</button>
+                  </form>
+                ) : null}
+                <Link className="eg-btn eg-btn--sm" href={settleHref(ob)}>ToD settlement<Icon name="arrow-right" size={14} /></Link>
+              </>}>
+              {picked && picked.buckets.length
+                ? <OaBuckets buckets={picked.buckets} total={picked.total} partial={picked.days.partial} source={picked.source} oaLabel={monthLabel(picked.oaMonth)} monthText={monthLabel(ob)} />
+                : <p className="eg-muted">Nothing to show yet.</p>}
+            </Card>
+          </section>
         ) : null}
         <Suspense fallback={<Attention items={[...items, ...later]} checking={canEnergy} />}>
           <AttentionWithBills lead={items} later={later} history={history} billItems={billItems} />
@@ -218,8 +269,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       {canEnergy ? (
         <section id="plant-data" className="ecv-pd-anchor">
           <Card title="Consumption and settlement data"
-            sub="Pick plants and dates. Consumption is metered; IEX and solar are the OA month’s settled units spread evenly over the bill month’s days; grid after settlement and excess are the bill’s ToD-slot netting shared over the days, so whole months add up to the bill."
-            actions={<a className="eg-btn eg-btn--sm eg-btn--primary" href={csvHref} download><Icon name="download" size={14} />Download CSV</a>}>
+            sub="Pick plants and dates. Consumption is metered; IEX and solar are the OA month’s settled units spread evenly over the bill month’s days; grid after settlement and excess are the netting in the bill’s ToD windows shared over the days, so whole months add up to the bill.">
             <form className="ecv-pd__filters" method="get" action="/#plant-data">
               <input type="hidden" name="client" value={sel.client.client_id} />
               <input type="hidden" name="plant" value={sel.plant.plant_id} />
@@ -231,6 +281,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
               <button type="submit" className="eg-btn eg-btn--sm">Show</button>
               {range.clamped ? <small className="eg-muted">Adjusted to {MAX_RANGE_DAYS} days at most, up to today.</small> : null}
             </form>
+            <div className="ecv-pd__dl" role="group" aria-label="Download Excel">
+              <div className="ecv-pd__dl-btns">
+                <a className="eg-btn eg-btn--sm eg-btn--primary" href={exportHref} download><Icon name="download" size={14} />Download Excel</a>
+              </div>
+              <small className="eg-muted">One workbook{dataPlants.length > 1 ? ': a summary of all plants, then each plant’s own sheets' : ''} for ToD settlement{blocksFit ? ', daily figures and 15-minute blocks' : ' and daily figures'}. ToD settlement{blocksFit ? ' and 15-minute blocks cover' : ' covers'} {exportSpan} in full, with {exportBills.length === 1 ? `${monthLabel(addMonths(exportBills[0]!, -1))} as the OA month` : 'the month before each as its OA month'}; daily covers the dates above. OA power is settled by ToD window only{blocksFit ? '; the 15-minute sheets show IEX, solar and consumption as recorded' : ''}.{blocksFit ? null : <b> 15-minute sheets are left out of a selection this large ({dataPlants.length} plants × {exportBills.length} bills). To include them, pick fewer plants or a shorter range, up to {MAX_BLOCK_MONTHS} plants × bills.</b>}</small>
+            </div>
             <Suspense key={`${dataPlants.join(',')}|${range.from}|${range.to}`} fallback={<PlantDataLoading />}>
               <PlantData userId={user.id} plantIds={dataPlants} from={range.from} to={range.to} />
             </Suspense>
@@ -295,36 +351,5 @@ async function RecentBills({ history, plant, settleHref }: { history: Promise<Ex
             </table>
           </div>
         </Card>
-  );
-}
-
-/** Per ToD slot: consumption as the bar's length, split into IEX used, solar used and grid; excess beyond it hatched. */
-function SlotBars({ slots }: { slots: { slot: string; demandKwh: number; iexUsedKwh: number; solarUsedKwh: number; gridKwh: number; excessKwh: number; hours: number }[] }) {
-  const max = Math.max(1, ...slots.map((s) => Math.max(s.demandKwh, s.iexUsedKwh + s.solarUsedKwh + s.excessKwh)));
-  const w = (v: number) => ({ '--w': `${((v / max) * 100).toFixed(2)}%` }) as CSSProperties;
-  return (
-    <>
-      <div className="ecv-ov-bars">
-        {slots.map((s) => (
-          <div key={s.slot} className="ecv-ov-bar">
-            <div className="ecv-ov-bar__label"><b>{SLOT[s.slot] ?? s.slot}</b><span>{s.hours} h</span></div>
-            <div className="ecv-ov-bar__track" role="img"
-              aria-label={`${SLOT[s.slot] ?? s.slot}: consumption ${mwh(s.demandKwh)} MWh; IEX ${mwh(s.iexUsedKwh)}, solar ${mwh(s.solarUsedKwh)}, grid ${mwh(s.gridKwh)}${s.excessKwh > EPS ? `, excess ${mwh(s.excessKwh)}` : ''}`}>
-              <span className="ecv-ov-bar__seg ecv-ov-bar__seg--iex" style={w(s.iexUsedKwh)} />
-              <span className="ecv-ov-bar__seg ecv-ov-bar__seg--solar" style={w(s.solarUsedKwh)} />
-              <span className="ecv-ov-bar__seg ecv-ov-bar__seg--grid" style={w(s.gridKwh)} />
-              {s.excessKwh > EPS ? <span className="ecv-ov-bar__seg ecv-ov-bar__seg--excess" style={w(s.excessKwh)} /> : null}
-            </div>
-            <div className="ecv-ov-bar__value">{mwh(s.demandKwh)}{s.excessKwh > EPS ? <small>+{mwh(s.excessKwh)} excess</small> : null}</div>
-          </div>
-        ))}
-      </div>
-      <div className="eg-legend ecv-ov-legend">
-        <span><i className="eg-swatch ecv-ov-sw--iex" />IEX used</span>
-        <span><i className="eg-swatch ecv-ov-sw--solar" />Solar used</span>
-        <span><i className="eg-swatch ecv-ov-sw--grid" />Grid</span>
-        <span><i className="eg-swatch ecv-ov-sw--excess" />Excess (settled, not consumed)</span>
-      </div>
-    </>
   );
 }

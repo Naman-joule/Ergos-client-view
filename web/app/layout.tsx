@@ -17,8 +17,10 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const theme = (await cookies()).get('ecv_theme')?.value === 'dark' ? 'dark' : 'light';
+  // browser extensions (screen recorders, for one) add attributes to <html> before React loads: ignore those.
+  // This covers <html>'s own attributes only; mismatches inside the page are still reported
   return (
-    <html lang="en-IN" data-theme={theme}>
+    <html lang="en-IN" data-theme={theme} suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />

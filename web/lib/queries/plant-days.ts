@@ -1,17 +1,18 @@
 import 'server-only';
 import type { Query } from '../db';
 import { addMonths } from '../bill-month';
+import { windowSettlement } from '../oa-buckets';
 import { todSettlement } from '../settled';
 import { settleDays, type SettledDay } from '../settled-days';
 import { istToday } from '../time';
 import { tableExists } from './exists';
-import { tariffSlotsFor } from './settlement';
+import { billWindows } from './settlement';
 import { meterShift } from './today';
 import type { EnergyAccountRow } from './upsldc';
 
 // Daily consumption, settled IEX and solar, and grid after settlement for several plants over a date range: the
-// Overview's data table and its CSV. Each day belongs to the bill of its month (consumption month M, settled with
-// OA month M − 1's UPSLDC account, on issue month M + 1's ToD slots); lib/settled-days.ts shares the bill out.
+// Overview's data table and its download. Each day belongs to the bill of its month (consumption month M, settled with
+// OA month M − 1's UPSLDC account, in the DISCOM bill's ToD windows); lib/settled-days.ts shares the bill out.
 
 export const MAX_RANGE_DAYS = 366;
 export type DayStatus = 'settled' | 'provisional' | 'no-account';
@@ -94,7 +95,8 @@ export async function loadPlantDays(q: Query, plants: PlantRef[], from: string, 
   const out: PlantDay[] = [];
   for (const p of plants) {
     const withAccount = months.filter((m) => accounts.has(`${p.plantId}|${addMonths(m, -1)}`));
-    const tariffs = withAccount.length ? await tariffSlotsFor(q, p.plantId, withAccount.map((m) => addMonths(m, 1))) : new Map();
+    const windows = withAccount.length ? await billWindows(q, p.plantId, withAccount.map((month) => ({ month,
+      oaPeriods: accounts.get(`${p.plantId}|${addMonths(month, -1)}`)!.map((r) => r.time_period) }))) : null;
     for (const month of months) {
       const oaMonth = addMonths(month, -1);
       const byDay = meter.get(p.plantId)?.get(month) ?? new Map<string, number[]>();
@@ -102,11 +104,11 @@ export async function loadPlantDays(q: Query, plants: PlantRef[], from: string, 
       const lastRead = [...byDay.keys()].sort().pop() ?? null;
       const throughDay = running ? lastRead : lastDay(month);
       const account = accounts.get(`${p.plantId}|${oaMonth}`);
-      const periods = account
-        ? todSettlement({ rows: account, demandByBlock: new Array<number>(96).fill(0), tariff: tariffs.get(addMonths(month, 1))?.tariff ?? [] }).periods
-        : null;
+      const zero = new Array<number>(96).fill(0);   // only the grouping is needed here: settleDays nets each day's meter
+      const s = account ? windowSettlement(todSettlement({ rows: account, demandByBlock: zero, tariff: [] }),
+        { windows: windows!.get(month)!.windows, demandByBlock: zero }) : null;
       const status: DayStatus = !account ? 'no-account' : running ? 'provisional' : 'settled';
-      for (const d of settleDays({ month, meter: byDay, periods, throughDay })) {
+      for (const d of settleDays({ month, meter: byDay, periods: s?.periods ?? null, throughDay, windows: s?.slots.every((x) => x.blocks) ? s.slots : undefined })) {
         if (d.date >= from && d.date <= to) out.push({ ...d, plantId: p.plantId, bill: month, oaMonth, status });
       }
     }

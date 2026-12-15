@@ -3996,63 +3996,14 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* slot bars */
-.ecv-ov-bars {
-  display: grid;
-  gap: var(--space-4);
-  margin-top: var(--space-2);
-}
-.ecv-ov-bar {
-  display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) 120px;
-  align-items: center;
-  gap: var(--space-4);
-}
-.ecv-ov-bar__label {
-  display: grid;
-  gap: 2px;
-}
-.ecv-ov-bar__label b {
-  font-weight: 600;
-  font-size: 14px;
-}
-.ecv-ov-bar__label span,
-.ecv-ov-bar__value small {
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-.ecv-ov-bar__track {
-  display: flex;
-  height: 28px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--surface-2);
-}
-.ecv-ov-bar__seg {
-  width: var(--w);
-  height: 100%;
-  flex: none;
-}
-.ecv-ov-bar__seg--iex,
+/* the buckets need the page's full width: one under the other */
+.ecv-ov-row.ecv-ov-row--stack { grid-template-columns: minmax(0, 1fr); }
+/* OA buckets: the OA month's IEX and solar piped into the consumption month's ToD windows */
 .ecv-ov-sw--iex { background: var(--c-iex); }
-.ecv-ov-bar__seg--solar,
 .ecv-ov-sw--solar { background: var(--c-solar); }
-.ecv-ov-bar__seg--grid,
 .ecv-ov-sw--grid { background: var(--c-grid); }
-.ecv-ov-bar__seg--excess,
-.ecv-ov-sw--excess {
-  background: repeating-linear-gradient(135deg, var(--warning, #94600a) 0 3px, transparent 3px 7px);
-  box-shadow: inset 2px 0 0 var(--ink);
-}
-.ecv-ov-sw--excess { box-shadow: none; }
-.ecv-ov-bar__value {
-  display: grid;
-  justify-items: end;
-  font: 500 15px/1.2 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-}
 .ecv-ov-legend {
-  margin-top: var(--space-5, 20px);
+  margin-top: var(--space-4);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
@@ -4064,14 +4015,217 @@ body {
   align-items: center;
   gap: 6px;
 }
-@media (max-width: 599px) {
-  .ecv-ov-bar {
-    grid-template-columns: 80px minmax(0, 1fr);
-  }
-  .ecv-ov-bar__value {
-    grid-column: 2;
-    justify-items: start;
-  }
+.ecv-ov-bk {
+  --bk-case: color-mix(in srgb, var(--ink-muted) 30%, var(--surface-1, #fff));
+  --bk-bg: var(--surface-1, #fff);
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+/* columns: a gutter for the axis, then one per window, the same in every row so bucket, pipe and bar line up */
+.ecv-ov-bk { container: oabk / inline-size; }
+.ecv-ov-bk__row, .ecv-ov-bk__plot { --gutter: 72px; }
+.ecv-ov-bk__row {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+  margin-left: var(--gutter);
+}
+.ecv-ov-bk__head {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  align-content: start;
+  text-align: center;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.ecv-ov-bk__head > b { font-size: 14px; }
+.ecv-ov-bk__head b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__plot {
+  position: relative;
+  height: calc(var(--bucket) + var(--gap) + var(--graph));
+}
+.ecv-ov-bk__cols { position: absolute; inset: 0; }
+.ecv-ov-bk__col { position: relative; min-width: 0; }
+.ecv-ov-bk__axis {
+  position: absolute;
+  left: 0;
+  display: grid;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+}
+.ecv-ov-bk__axis b { color: var(--ink); font-weight: 600; }
+.ecv-ov-bk__axis--bucket { top: 0; }
+.ecv-ov-bk__axis--graph { bottom: calc(var(--graph) + 4px); }
+.ecv-ov-bk__tick {
+  position: absolute;
+  left: var(--gutter);
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--line);
+}
+.ecv-ov-bk__tick--base { border-top-color: var(--ink-muted); }
+.ecv-ov-bk__tick span {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 0;
+  transform: translateY(-50%);
+  font: 400 11px/1 var(--font-sans);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+/* the bucket: one size for every window, filled to what the window stored */
+.ecv-ov-bk__bucket,
+.ecv-ov-bk__bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 10px), 132px);
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+}
+.ecv-ov-bk__bucket {
+  top: 0;
+  height: var(--bucket);
+  box-sizing: content-box;
+  border: 2px solid var(--ink);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+  background: var(--bk-bg);
+}
+.ecv-ov-bk__bar { bottom: 0; border-radius: 4px 4px 0 0; }
+.ecv-ov-bk__l { flex: none; position: relative; }
+.ecv-ov-bk__l--iex { background: var(--c-iex); }
+.ecv-ov-bk__l--solar { background: var(--c-solar); }
+/* emptied: what went down the pipes, hatched in its source's colour */
+.ecv-ov-bk__l--iex-used { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-iex) 30%, transparent) 0 2px, transparent 2px 7px); }
+.ecv-ov-bk__l--solar-used { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-solar) 34%, transparent) 0 2px, transparent 2px 7px); }
+.eg-swatch.ecv-ov-bk__l--iex-used { box-shadow: inset 0 0 0 1px var(--c-iex); }
+.eg-swatch.ecv-ov-bk__l--solar-used { box-shadow: inset 0 0 0 1px var(--c-solar); }
+.ecv-ov-bk__chip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--bk-bg);
+  color: var(--ink);
+  font: 600 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ecv-ov-bk__chip--empty { top: auto; bottom: 10px; transform: translateX(-50%); font-weight: 500; color: var(--ink-muted); }
+.ecv-ov-bk__remain { margin: 4px 0 0; display: grid; gap: 1px; width: min(100%, 132px); align-content: start; }
+.ecv-ov-bk__remain div { display: flex; justify-content: space-between; gap: 6px; }
+.ecv-ov-bk__remain dt { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ecv-ov-bk__remain dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__l--grid { background: var(--c-grid); }
+/* a gap between the parts of a bar, so green and yellow don't rely on hue alone */
+.ecv-ov-bk__bar .ecv-ov-bk__l + .ecv-ov-bk__l { box-shadow: inset 0 -2px 0 var(--bk-bg); }
+.ecv-ov-bk__sw--case { background: var(--ink-muted); opacity: 0.4; }
+.ecv-ov-bk__l--grid em {
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  font: 500 11px/1 var(--font-sans);
+  font-style: normal;
+  color: var(--ink);
+}
+/* pipes: out of the bucket's floor, down to their own part of the bar */
+.ecv-ov-bk__pipe {
+  position: absolute;
+  top: calc(var(--bucket) + 2px);
+  left: calc(50% + var(--x) - 7px);
+  width: 14px;
+  display: flex;
+  justify-content: center;
+  background: var(--bk-case);
+  box-shadow: 0 0 0 2px var(--bk-bg);
+}
+.ecv-ov-bk__pipe i {
+  width: var(--w);
+  height: 100%;
+  background-size: 100% 14px;
+  animation: ecv-bk-fall 0.9s linear infinite;
+}
+.ecv-ov-bk__pipe--iex i { background-image: linear-gradient(180deg, var(--c-iex) 0 8px, color-mix(in srgb, var(--c-iex) 55%, var(--bk-bg)) 8px 14px); }
+.ecv-ov-bk__pipe--solar i { background-image: linear-gradient(180deg, var(--c-solar) 0 8px, color-mix(in srgb, var(--c-solar) 55%, var(--bk-bg)) 8px 14px); }
+@keyframes ecv-bk-fall { to { background-position: 0 14px; } }
+.ecv-ov-bk__cap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  justify-items: center;
+  align-content: start;
+  text-align: center;
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+.ecv-ov-bk__cap > b { font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__cover { font-size: 12px; color: var(--ink-muted); }
+.ecv-ov-bk__cover b { font: 600 18px/1.2 var(--font-sans); color: var(--ink); }
+.ecv-ov-bk__cap dl {
+  margin: var(--space-2) 0 0;
+  display: grid;
+  gap: 2px;
+  width: min(100%, 190px);
+  font-size: 12px;
+}
+.ecv-ov-bk__cap dl div { display: flex; justify-content: space-between; gap: 8px; }
+.ecv-ov-bk__cap dt { color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px; }
+.ecv-ov-bk__cap dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.ecv-ov-bk__sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px) var(--space-6);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.ecv-ov-bk__sum p { margin: 0; line-height: 1.7; }
+.ecv-ov-bk__tie { border-collapse: collapse; flex: 0 1 460px; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__tie th, .ecv-ov-bk__tie td { padding: 4px 0 4px 12px; text-align: right; font-weight: 400; }
+.ecv-ov-bk__tie th:first-child { padding-left: 0; text-align: left; white-space: nowrap; }
+.ecv-ov-bk__tie td { color: var(--ink); }
+.ecv-ov-bk__tie .ecv-ov-bk__dot { margin-right: 6px; }
+.ecv-ov-bk__tie tfoot th, .ecv-ov-bk__tie tfoot td { border-top: 1px solid var(--line); font-weight: 600; color: var(--ink); }
+.ecv-ov-bk__sum b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__figures summary { cursor: pointer; font-size: 13px; }
+.ecv-ov-bk__figures .ecv-table-wrap { margin-top: var(--space-2); }
+.ecv-ov-bk__note { font-size: 12px; margin: var(--space-2) 0 0; }
+.ecv-ov-bk__pick { display: flex; align-items: center; gap: var(--space-2); }
+@media (prefers-reduced-motion: reduce) {
+  .ecv-ov-bk__pipe i { animation: none; }
+}
+/* by the card's own width, not the screen's */
+@container oabk (max-width: 640px) {
+  .ecv-ov-bk__cap dl { display: none; }
+  .ecv-ov-bk__remain div { display: grid; justify-items: center; gap: 0; }
+}
+@container oabk (max-width: 480px) {
+  .ecv-ov-bk__row, .ecv-ov-bk__plot { --gutter: 34px; }
+  .ecv-ov-bk__head > b, .ecv-ov-bk__cap > b { font-size: 10.5px; }
+  .ecv-ov-bk__head { font-size: 11px; }
+  .ecv-ov-bk__axis { font-size: 10px; }
+  .ecv-ov-bk__axis--bucket, .ecv-ov-bk__axis--graph b { display: none; }
+  .ecv-ov-bk__l--grid em { display: none; }
+  .ecv-ov-bk__cap { padding: 0 2px; }
+  .ecv-ov-bk__chip { padding: 2px 3px; font-size: 10px; }
+  .ecv-ov-bk__chip span { display: none; }
+  .ecv-ov-bk__remain { font-size: 10px; }
+  .ecv-ov-bk__remain dt { gap: 3px; }
+  .ecv-ov-bk__remain dd { font-size: 11px; }
+  .ecv-ov-bk__cover { font-size: 11px; }
+  .ecv-ov-bk__cover b { font-size: 15px; display: block; }
 }
 /* attention list */
 .ecv-ov-attn {
@@ -4358,9 +4512,10 @@ body {
   border-radius: 0;
   background: var(--ink);
 }
+/* two a row (the bill has four windows, so 2 × 2), one on narrow screens */
 .ecv-sx-slots {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(300px, 40%)), 1fr));
   gap: var(--space-4);
 }
 .ecv-sx-slot {
@@ -4553,6 +4708,9 @@ body {
 .ecv-pd__filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin-bottom: 16px; }
 .ecv-pd__field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .ecv-pd__field .eg-input { min-width: 150px; }
+.ecv-pd__dl { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.ecv-pd__dl-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.ecv-pd__dl small { max-width: 92ch; line-height: 1.5; }
 .ecv-pd__table td:last-child .eg-chip + .eg-chip { margin-left: 4px; }
 .ecv-pd__table tfoot th, .ecv-pd__table tfoot td { font-weight: 700; border-top: 1px solid var(--line); }
 .ecv-pd__days { margin-top: 16px; }
@@ -4572,3 +4730,58 @@ body {
 .ecv-pp__plant { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 2px 0; }
 .ecv-billup__have { font-size: 13px; }
 .ecv-bills td[rowspan] { vertical-align: top; }
+
+/* ---------------------------------------------------------------- DISCOM bill (Billing page) */
+.ecv-subhead {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ecv-table--compact th,
+.ecv-table--compact td {
+  padding: 6px 10px;
+}
+.ecv-recon {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ecv-recon .ecv-table-wrap {
+  margin: 8px 0 6px;
+}
+.ecv-edit {
+  margin-top: 14px;
+}
+.ecv-edit__form {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+.ecv-edit__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px 12px;
+}
+.ecv-edit__grid label {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+.ecv-edit input {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  color: var(--ink);
+  min-width: 0;
+  width: 100%;
+}
+.ecv-edit .eg-btn {
+  justify-self: start;
+}

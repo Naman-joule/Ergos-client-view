@@ -21,6 +21,9 @@ import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
 import { CostColumns, type CostColumn } from '@/components/charts/BillCharts';
 import { BillBreakdown } from '@/components/widgets/billing/BillBreakdown';
+import { DiscomBill } from '@/components/widgets/billing/DiscomBill';
+import { loadDiscomBill } from '@/lib/queries/bill-reading';
+import { saveBillReading } from './actions';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Billing & costing' };
@@ -39,9 +42,11 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     const sel = resolveSelection(scope, { client: sp.client, plant: sp.plant }, await rememberedScope());
     const lag = await syncLagMinutes(q);
     if (!sel) return { scope, sel: null, lag } as const;
-    const [loaded, data] = await Promise.all([loadSpec(q, sel.client.client_id), loadBilling(q, sel.plant.plant_id, months)]);
+    const billMonth = typeof sp.bill === 'string' && /^\d{4}-\d{2}$/.test(sp.bill) ? sp.bill : null;
+    const [loaded, data, discom] = await Promise.all([loadSpec(q, sel.client.client_id), loadBilling(q, sel.plant.plant_id, months),
+      loadDiscomBill(q, sel.plant.plant_id, billMonth)]);
     const dataTo = await lastReading(q, sel.plant.plant_id);
-    return { scope, sel, lag, loaded, data, dataTo } as const;
+    return { scope, sel, lag, loaded, data, dataTo, discom } as const;
   });
 
   if (!view.sel) {
@@ -108,8 +113,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                 <button key={n} type="submit" name="months" value={n} aria-pressed={months === n}>Last {n} months</button>
               ))}
             </div>
-            <a className="ecv-sheet ecv-sheet--excel ecv-export" download href={`/api/export/billing?plant=${sel.plant.plant_id}&months=${months}`}
-              title="Excel: one row per month, and every day">
+            <a className="ecv-sheet ecv-sheet--excel ecv-export" download href={`/api/export/billing?plant=${sel.plant.plant_id}&months=${months}${view.discom ? `&bill=${view.discom.reading.consumption_month}` : ''}`}
+              title="Excel: the DISCOM bill, one row per month, and every day">
               <Icon name="download" size={14} />Download Excel
             </a>
           </form>
@@ -140,6 +145,16 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             <CostColumns columns={monthCols} selected={sel_m?.month} aria={`Monthly energy cost by source, ${range}`} clickHint="opens the month" />
           </Card>
         </WidgetCell>
+
+        {view.discom ? (
+          <WidgetCell span="full" type="billing.discom">
+            <div id="discom-bill" />
+            <DiscomBill bill={view.discom} plantName={sel.plant.name} isAdmin={user.permissions.has('admin_access')}
+              params={{ client: sel.client.client_id, plant: sel.plant.plant_id, months }}
+              filesHref={href('/reports/bills', { client: sel.client.client_id, plant: sel.plant.plant_id })}
+              saveAction={saveBillReading.bind(null, sel.plant.plant_id)} />
+          </WidgetCell>
+        ) : null}
 
         {sel_m ? (
           <WidgetCell span="full" type="billing.breakdown">

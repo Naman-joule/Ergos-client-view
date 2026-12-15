@@ -1,6 +1,6 @@
 // A bill month's settlement shared out to its days, for date-range views and exports. No I/O here.
 //
-// The bill settles a whole month per ToD slot (lib/settled.ts todSettlement): the OA month's settled IEX and solar
+// The bill settles a whole month per ToD window (lib/oa-buckets.ts windowSettlement): the OA month's settled IEX and solar
 // against the consumption month's metered demand, IEX first. Days get:
 //   consumption       the day's metered kWh
 //   IEX, solar        each UPSLDC period's settled units ÷ the days in the month (spread evenly)
@@ -27,9 +27,12 @@ export interface SettledDay {
  * `periods`: the OA month's settlement periods (todSettlement's), or null with no UPSLDC account.
  * `throughDay`: the month's last date to settle ('YYYY-MM-DD'): its last day, or for a month still running the last
  *   day with readings. Days after it are not returned.
+ * `windows`: the bill's ToD windows (windowSettlement's slots), whose hours the consumption is taken over; without
+ *   them, the hours of the periods in each slot.
  */
-export function settleDays({ month, meter, periods, throughDay }: {
+export function settleDays({ month, meter, periods, throughDay, windows }: {
   month: string; meter: Map<string, number[]>; periods: SettledPeriodIn[] | null; throughDay: string | null;
+  windows?: { slot: string; blocks?: number[] }[];
 }): SettledDay[] {
   const [y, m] = month.split('-').map(Number) as [number, number];
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -45,16 +48,17 @@ export function settleDays({ month, meter, periods, throughDay }: {
     return dates.map((date) => ({ date, consumptionKwh: consumption(date), iexKwh: null, solarKwh: null, gridKwh: null, excessIexKwh: null, excessSolarKwh: null }));
   }
 
-  // slots as the bill groups them: each period under the slot it starts in; blocks no period covers settle nothing
+  // slots as the bill groups them: each period under its slot or window; blocks in none settle nothing
   const slotOf = new Array<string>(96).fill('unsettled');
   const perDay = new Map<string, { iex: number; solar: number }>();
   for (const p of periods) {
     const k = p.slot ?? 'other';
-    for (const b of p.blocks) if (b >= 1 && b <= 96) slotOf[b - 1] = k;
+    if (!windows) for (const b of p.blocks) if (b >= 1 && b <= 96) slotOf[b - 1] = k;
     const s = perDay.get(k) ?? { iex: 0, solar: 0 };
     s.iex += p.iexKwh / daysInMonth; s.solar += p.solarKwh / daysInMonth;
     perDay.set(k, s);
   }
+  for (const w of windows ?? []) for (const b of w.blocks ?? []) if (b >= 1 && b <= 96) slotOf[b - 1] = w.slot;
   const slots = [...new Set([...perDay.keys(), ...slotOf])];
 
   // each day's demand per slot
