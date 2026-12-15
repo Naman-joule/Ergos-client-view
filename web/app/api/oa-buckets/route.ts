@@ -1,0 +1,63 @@
+import { currentUser } from '@/lib/auth';
+import { withUser } from '@/lib/db';
+import { loadOaBuckets, loadOaScale, type OaScale } from '@/lib/queries/settlement';
+import { istToday } from '@/lib/time';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const json = (status: number, body: unknown) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+
+// The shared scale reads every month, so it is kept for a few minutes per plant. Only the figures are kept, never who
+// asked: the plant is still checked for visibility to the signed-in user before the kept figures are returned.
+const SCALE_TTL_MS = 5 * 60 * 1000;
+const scales = new Map<number, { at: number; scale: OaScale }>();
+
+/**
+ * GET /api/oa-buckets?plant=<id>&month=<YYYY-MM>  (or &day=<YYYY-MM-DD>, a day of the current month so far)
+ * The Overview's OA buckets for one consumption month, or for one day of the current month: the month to date as it
+ * stood on that day. The day slider calls it as it moves. &scale=1 returns the plant's shared height scale instead.
+ * Access is decided by the database: the plant must be visible to the signed-in user (RLS), like the other plant reads.
+ */
+export async function GET(req: Request) {
+  const user = await currentUser();
+  if (!user) return json(401, { error: 'Sign in first.' });
+  if (!user.permissions.has('view_today')) return json(403, { error: 'You do not have access to energy data.' });
+
+  const sp = new URL(req.url).searchParams;
+  const plantId = Number(sp.get('plant'));
+  const month = sp.get('month') ?? '';
+  const day = sp.get('day');
+  const today = istToday();
+  const current = today.slice(0, 7);
+  if (!Number.isInteger(plantId) || plantId <= 0) return json(400, { error: 'Bad request.' });
+
+  if (sp.get('scale') === '1') {
+    const scale = await withUser(user.id, async (q) => {
+      const [plant] = await q<{ plant_id: number }>(`SELECT plant_id FROM plant WHERE plant_id = $1`, [plantId]);
+      if (!plant) return null;
+      const kept = scales.get(plantId);
+      if (kept && Date.now() - kept.at < SCALE_TTL_MS) return kept.scale;
+      const fresh = await loadOaScale(q, plantId);
+      scales.set(plantId, { at: Date.now(), scale: fresh });
+      return fresh;
+    });
+    if (!scale) return json(404, { error: 'No plant.' });
+    return json(200, scale);
+  }
+
+  // a day: the current month so far; a month: any month up to this one
+  const dayOk = day != null && /^\d{4}-\d{2}-\d{2}$/.test(day) && day.slice(0, 7) === current && day >= `${current}-01` && day <= today;
+  const monthOk = day == null && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= current;
+  if (!dayOk && !monthOk) return json(400, { error: 'Bad request.' });
+
+  const data = await withUser(user.id, async (q) => {
+    const [plant] = await q<{ plant_id: number }>(`SELECT plant_id FROM plant WHERE plant_id = $1`, [plantId]);
+    if (!plant) return null;                                   // not visible: same answer as missing
+    // a day is the month to date as it stood on that day (the OA stock stays the whole month's)
+    return dayOk ? loadOaBuckets(q, plantId, current, undefined, day!) : loadOaBuckets(q, plantId, month);
+  });
+  if (!data) return json(404, { error: 'No OA figures for this month yet.' });
+  return json(200, data);
+}

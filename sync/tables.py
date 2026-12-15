@@ -33,6 +33,8 @@ class Table:
     # which database the rows come from: ergOS (ERGOS_DATABASE_URL) or the regulatory master
     # (MASTER_DATABASE_URL). Master tables are skipped when MASTER_DATABASE_URL is not set.
     source: Source = "ergos"
+    # source table name when it differs from the target table name
+    source_name: str | None = None
 
 
 TABLES: tuple[Table, ...] = (
@@ -86,6 +88,9 @@ TABLES: tuple[Table, ...] = (
           date_column="date", plant_column="plant_id"),
     Table("optimization_results", "window", FAST, ("id",),
           date_column="date", plant_column="plant_id"),
+    # ergOS spells the source table "proccessed_forecast_data"
+    Table("processed_forecast_data", "window", FAST, ("id",),
+          date_column="date", plant_column="plant_id", source_name="proccessed_forecast_data"),
     # savings are recalculated for a while after the trade day, so keep a 10-day window
     Table("iex_tod_daily_obligation", "window", FAST, ("id",),
           date_column="trade_date", window_days=10, plant_column="plant_id", plant_nullable=True),

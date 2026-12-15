@@ -1,0 +1,11 @@
+{
+  "remoteName": "origin",
+  "projects": [
+    {
+      "id": "prj_xu8PL3pAMZ4bDob4XDs5NILmKP9q",
+      "name": "ergos-client-view",
+      "directory": "web",
+      "orgId": "team_aajVndovfADoLN530TdDrqQ6"
+    }
+  ]
+}

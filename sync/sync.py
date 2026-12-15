@@ -12,7 +12,7 @@ Environment:
                          skipped without it). SQLAlchemy-style "postgresql+psycopg2://" is accepted.
     IEX_DATABASE_URL     read-only user on the IEX market-data DB (optional; market price tables are
                          skipped without it)
-    TARGET_DATABASE_URL  reporting DB as owner (Supabase session pooler, port 5432)
+    TARGET_DATABASE_URL  reporting DB as owner (falls back to NEW_DATABASE_URL if unset)
     SYNC_WINDOW_DAYS     default 2
     SYNC_STALE_MINUTES   default 35
 
@@ -73,6 +73,14 @@ def pg_url(url: str) -> str:
     return (scheme.split("+")[0] + sep + rest) if sep else url
 
 
+def target_url() -> str:
+    """Return the reporting DB URL from TARGET_DATABASE_URL or NEW_DATABASE_URL."""
+    url = os.environ.get("TARGET_DATABASE_URL") or os.environ.get("NEW_DATABASE_URL")
+    if not url:
+        raise SystemExit("TARGET_DATABASE_URL (or NEW_DATABASE_URL) is not set")
+    return pg_url(url)
+
+
 def today_ist() -> dt.date:
     return dt.datetime.now(IST).date()
 
@@ -130,7 +138,7 @@ class RunLog:
 
 # ---------------------------------------------------------------------------- one table
 def plan_columns(t: Table, src: psycopg.Connection, tgt: psycopg.Connection) -> list[str] | None:
-    scols = columns(src, t.name)
+    scols = columns(src, t.source_name or t.name)
     tcols = columns(tgt, t.name)
     if not tcols:
         raise SyncError(f"{t.name}: table missing in target")
@@ -163,7 +171,7 @@ def source_query(t: Table, cols: list[str], since: dt.date | None) -> sql.Compos
         where.append(cond)
     if t.extra_where:
         where.append(sql.SQL("(" + t.extra_where + ")"))
-    q = sql.SQL("SELECT {} FROM {}").format(select, sql.Identifier(t.name))
+    q = sql.SQL("SELECT {} FROM {}").format(select, sql.Identifier(t.source_name or t.name))
     if where:
         q += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(where)
     return q
@@ -247,7 +255,7 @@ def sync_table(t: Table, src: psycopg.Connection, tgt: psycopg.Connection, runlo
 # ---------------------------------------------------------------------------- tiers
 def run_tier(tier: str, backfill: int | None, only: set[str] | None, dry_run: bool) -> int:
     src_url = pg_url(env("ERGOS_DATABASE_URL"))
-    tgt_url = pg_url(env("TARGET_DATABASE_URL"))
+    tgt_url = target_url()
     # extra read-only sources besides ergOS; their tables are skipped when the URL isn't set
     extra_urls = {name: pg_url(os.environ.get(var) or "") for name, var in EXTRA_SOURCES.items()}
     window_days = int(os.environ.get("SYNC_WINDOW_DAYS") or 2)
@@ -328,7 +336,7 @@ def run_tier(tier: str, backfill: int | None, only: set[str] | None, dry_run: bo
 
 def freshness() -> int:
     stale = int(os.environ.get("SYNC_STALE_MINUTES") or 35)
-    with psycopg.connect(env("TARGET_DATABASE_URL")) as conn:
+    with psycopg.connect(target_url()) as conn:
         row = conn.execute(
             """SELECT extract(epoch FROM now() - max(finished_at)) / 60
                FROM sync_runs WHERE tier = 'fast' AND table_name = %s AND status = 'ok'

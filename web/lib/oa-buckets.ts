@@ -213,3 +213,15 @@ export function windowsFromPeriods(periods: string[]): BucketWindowIn[] {
   return [...new Set(periods)].filter((p) => periodBlocks(p).length).sort((a, b) => start(a) - start(b))
     .map((hours, i) => ({ tod: i + 1, hours }));
 }
+
+/**
+ * The last day of a month whose meter counts toward its buckets: the month's end, or today while it runs, or the day an
+ * as-of view asks for (never past either of those).
+ */
+export function meterEnd(monthEnd: string, today: string, asOf?: string): string {
+  const to = monthEnd > today ? today : monthEnd;
+  return asOf && asOf < to ? asOf : to;
+}
+
+/** Which OA sources a plant has, over all its months: IEX (UPSLDC's A) and solar (B). */
+export type OaSources = { iex: boolean; solar: boolean };

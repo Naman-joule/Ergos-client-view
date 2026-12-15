@@ -91,9 +91,9 @@ def get_source_url() -> str:
 
 
 def get_target_url() -> str:
-    raw = os.environ.get("TARGET_DATABASE_URL")
+    raw = os.environ.get("TARGET_DATABASE_URL") or os.environ.get("NEW_DATABASE_URL")
     if not raw:
-        sys.exit("Error: TARGET_DATABASE_URL is not set in .env")
+        sys.exit("Error: TARGET_DATABASE_URL (or NEW_DATABASE_URL) is not set in .env")
     return sanitize_db_url(raw)
 
 
@@ -115,7 +115,7 @@ def get_columns(conn: psycopg.Connection, table: str) -> dict[str, tuple[bool, b
 
 
 def plan_columns(t: Table, src: psycopg.Connection, tgt: psycopg.Connection) -> list[str] | None:
-    scols = get_columns(src, t.name)
+    scols = get_columns(src, t.source_name or t.name)
     tcols = get_columns(tgt, t.name)
     if not tcols:
         raise RuntimeError(f"Table '{t.name}' missing in target database")
@@ -152,7 +152,7 @@ def build_source_query(t: Table, cols: list[str], since: dt.date | None) -> sql.
     if t.extra_where:
         where_clauses.append(sql.SQL("(" + t.extra_where + ")"))
 
-    query = sql.SQL("SELECT {} FROM {}").format(select_clause, sql.Identifier(t.name))
+    query = sql.SQL("SELECT {} FROM {}").format(select_clause, sql.Identifier(t.source_name or t.name))
     if where_clauses:
         query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(where_clauses)
     return query
@@ -246,7 +246,7 @@ def verify_tables(src_url: str, tgt_url: str) -> None:
         total_tgt = 0
         for t in TABLES:
             try:
-                scnt = src.execute(f'SELECT count(*) FROM "{t.name}"').fetchone()[0]
+                scnt = src.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(t.source_name or t.name))).fetchone()[0]
             except Exception:
                 scnt = -1
                 src.rollback()

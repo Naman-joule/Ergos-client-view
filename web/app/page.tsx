@@ -10,18 +10,18 @@ import { lastReading } from '@/lib/queries/plant-load';
 import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
 import { loadRealisedInputs } from '@/lib/queries/realised';
 import {
-  bucketMonths, loadExcessHistory, loadOaBuckets, loadSettlement, type ExcessBill, type OaBucketsData,
+  loadExcessHistory, loadOaBuckets, loadSettlement, plantOaSources, type ExcessBill, type OaBucketsData,
 } from '@/lib/queries/settlement';
 import { MAX_RANGE_DAYS, dataRange, parsePlantIds } from '@/lib/queries/plant-days';
 import { MAX_BLOCK_MONTHS, billMonths } from '@/lib/queries/plant-tod';
 import { PlantPicker } from '@/components/widgets/overview/PlantPicker';
-import { OaBuckets } from '@/components/widgets/overview/OaBuckets';
+import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
 import { PlantData, PlantDataLoading } from './PlantData';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
 import { currentBlock, istToday } from '@/lib/time';
 import { inr, rupeeParts, rupees } from '@/lib/format';
-import { href, one, type SP } from '@/lib/page-params';
+import { href, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
 import { Card } from '@/components/ui/Card';
@@ -40,7 +40,6 @@ const dayMon = (d: string) => `${Number(d.slice(8, 10))} ${MON3[Number(d.slice(5
 const mwh = (kwh: number) => inr(kwh / 1000, 2);
 const kwh = (v: number) => inr(Math.round(v));
 const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD window' };
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const EPS = 0.5;
 
 /**
@@ -58,9 +57,6 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const today = istToday();
   const current = today.slice(0, 7);
-  // the OA buckets' consumption month (?ob=YYYY-MM): this month unless a past one is picked
-  const obAsked = one(sp.ob);
-  const ob = obAsked && MONTH.test(obAsked) && obAsked < current ? obAsked : current;
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -74,13 +70,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       latestEnergyAccountMonth(q, plantId),
       canEnergy ? loadSettlement(q, plantId, billFor('realised', current, today)) : Promise.resolve(null),
     ]);
-    // OA buckets: this month's (from the settlement already read; also feeds the tiles) and the picked month's
-    const [nowBuckets, months] = canEnergy && now ? await Promise.all([
-      loadOaBuckets(q, plantId, current, { account: now.account, demandByBlock: now.demandByBlock,
-        withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null }),
-      bucketMonths(q, plantId),
-    ]) : [null, canEnergy ? await bucketMonths(q, plantId) : []];
-    const picked: OaBucketsData | null = ob === current ? nowBuckets : canEnergy ? await loadOaBuckets(q, plantId, ob) : null;
+    // OA buckets for this month, from the settlement already read (also feeds the tiles)
+    const nowBuckets: OaBucketsData | null = canEnergy && now ? await loadOaBuckets(q, plantId, current, {
+      account: now.account, demandByBlock: now.demandByBlock,
+      withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null }) : null;
+    // which OA sources the plant has (IEX, solar, or both): the buckets draw only those
+    const oaSrc = canEnergy ? await plantOaSources(q, plantId) : null;
     const iexRate = now?.iex?.rate ?? null;
     // the latest bill with a UPSLDC account, priced as the Savings page prices it
     let saved = null;
@@ -95,7 +90,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         }
       }
     }
-    return { scope, sel, lag, dataTo, latestAccount, now, saved, nowBuckets, months, picked, iexRate } as const;
+    return { scope, sel, lag, dataTo, latestAccount, now, saved, nowBuckets, oaSrc, iexRate } as const;
   });
 
   if (!view.sel) {
@@ -105,7 +100,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Shell>
     );
   }
-  const { sel, now, saved, dataTo, nowBuckets, months, picked, iexRate } = view;
+  const { sel, now, saved, dataTo, nowBuckets, oaSrc, iexRate } = view;
   // started now, awaited by the two cards that need it, each inside its own Suspense
   const history: Promise<ExcessBill[]> = canEnergy
     ? withUser(user.id, (q) => loadExcessHistory(q, sel.plant.plant_id)) : Promise.resolve([]);
@@ -228,32 +223,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
       <div className="ecv-ov-row ecv-ov-row--stack">
         {canEnergy ? (
-          <section id="oa-buckets" className="ecv-pd-anchor">
-            <Card title={`${monthLabel(ob)} consumption: ${monthLabel(addMonths(ob, -1))} OA energy used`}
-              sub={picked
-                ? <>Each bucket stores its ToD window’s IEX and solar; the pipes fill that window’s consumption, IEX first, and the grid covers the rest · {picked.source === 'bill'
-                  ? `from DISCOM bill${picked.bill?.no ? ` ${picked.bill.no}` : ''}`
-                  : 'plant meter'}{picked.days.partial
-                  ? <> · <Chip tone="warning">Provisional{picked.days.to ? ` · to ${dayMon(picked.days.to)}` : ''}</Chip></> : null}</>
-                : `Waiting for ${monthLabel(addMonths(ob, -1))}’s UPSLDC account`}
-              actions={<>
-                {months.length > 1 ? (
-                  <form className="ecv-ov-bk__pick" method="get" action="/#oa-buckets">
-                    <input type="hidden" name="client" value={sel.client.client_id} />
-                    <input type="hidden" name="plant" value={sel.plant.plant_id} />
-                    <select className="ecv-monthsel" name="ob" defaultValue={ob} aria-label="Consumption month">
-                      {(months.includes(ob) ? months : [ob, ...months]).map((m) => <option key={m} value={m}>{monthLabel(m)}{m === current ? ' (so far)' : ''}</option>)}
-                    </select>
-                    <button type="submit" className="eg-btn eg-btn--sm">Show</button>
-                  </form>
-                ) : null}
-                <Link className="eg-btn eg-btn--sm" href={settleHref(ob)}>ToD settlement<Icon name="arrow-right" size={14} /></Link>
-              </>}>
-              {picked && picked.buckets.length
-                ? <OaBuckets buckets={picked.buckets} total={picked.total} partial={picked.days.partial} source={picked.source} oaLabel={monthLabel(picked.oaMonth)} monthText={monthLabel(ob)} />
-                : <p className="eg-muted">Nothing to show yet.</p>}
-            </Card>
-          </section>
+          <OaBucketsPanel plantId={sel.plant.plant_id} current={current} today={today} initial={nowBuckets}
+            sources={oaSrc} settlementHref={settleHref()} />
         ) : null}
         <Suspense fallback={<Attention items={[...items, ...later]} checking={canEnergy} />}>
           <AttentionWithBills lead={items} later={later} history={history} billItems={billItems} />

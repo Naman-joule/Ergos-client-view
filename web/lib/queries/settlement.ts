@@ -13,8 +13,8 @@ import { meterShift } from './today';
 import { loadEnergyAccount, type EnergyAccountRow } from './upsldc';
 import { slotBlocks, type BillTodIn } from '../bill-savings';
 import {
-  billBuckets, isWinterBill, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
-  type BucketWindowIn, type OaBucket, type OaBucketTotal,
+  billBuckets, isWinterBill, meterEnd, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
+  type BucketWindowIn, type OaBucket, type OaBucketTotal, type OaSources,
 } from '../oa-buckets';
 
 // The Energy page's Settlement tab, and its Excel export: IEX and solar from the OA month (UPSLDC's energy account,
@@ -304,6 +304,8 @@ export interface OaBucketsData {
   buckets: OaBucket[]; total: OaBucketTotal;
   /** consumption month: days with meter data, the last day read, and whether the month is still running */
   days: { withData: number; to: string | null; partial: boolean };
+  /** set for an as-of view: the day the consumption counts up to (month-to-date through it); the OA is the whole month's */
+  day?: string;
 }
 
 export interface BillWindows { windows: BucketWindowIn[]; from: OaBucketsData['windowsFrom'] }
@@ -346,15 +348,17 @@ export async function billWindows(q: Query, plantId: number, months: { month: st
 /**
  * The consumption month's OA buckets (lib/oa-buckets.ts): the OA month's IEX and solar per DISCOM ToD window, drawn
  * down by the month's metered consumption. `pre` passes what loadSettlement has already read for the same month.
+ * `asOf` (a day of this month, so far) counts the consumption only up to that day, so the buckets show the month to
+ * date as it stood then: the OA stock is the whole month's, so what's left refills as the day goes back.
  * Null when UPSLDC's account for the OA month isn't loaded.
  */
 export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth: string,
-  pre?: { account: EnergyAccountRow[]; demandByBlock: number[]; withData: number; lastDay: string | null }): Promise<OaBucketsData | null> {
+  pre?: { account: EnergyAccountRow[]; demandByBlock: number[]; withData: number; lastDay: string | null }, asOf?: string): Promise<OaBucketsData | null> {
   const oaMonth = addMonths(consumptionMonth, -1);
   const today = istToday();
   const from = `${consumptionMonth}-01`;
   const end = lastDay(consumptionMonth);
-  const to = end > today ? today : end;
+  const to = meterEnd(end, today, asOf);
   let account = pre?.account;
   if (!account) {
     const [y, m] = oaMonth.split('-').map(Number) as [number, number];
@@ -395,6 +399,7 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
   return {
     oaMonth, consumptionMonth, windowsFrom: win.from, source: 'meter', bill: null, buckets, total,
     days: { withData: pre?.withData ?? mm?.withData ?? 0, to: pre ? pre.lastDay : mm?.lastDay ?? null, partial },
+    ...(asOf ? { day: asOf } : {}),
   };
 }
 
@@ -411,4 +416,34 @@ export async function bucketMonths(q: Query, plantId: number): Promise<string[]>
     `SELECT DISTINCT to_char(make_date(year, month, 1), 'YYYY-MM') AS ym FROM upsldc_energy_account WHERE plant_id = $1 ORDER BY 1 DESC`, [plantId]);
   const current = istToday().slice(0, 7);
   return rows.map((r) => addMonths(r.ym, 1)).filter((m) => m <= current);
+}
+
+/**
+ * The OA sources a plant has, over all its UPSLDC accounts: IEX (A) if any month has it, solar (B) likewise. Only the
+ * sources the plant has are drawn, so the layout is the same from one month to the next.
+ */
+export async function plantOaSources(q: Query, plantId: number): Promise<OaSources> {
+  if (!(await tableExists(q, 'upsldc_energy_account'))) return { iex: false, solar: false };
+  const [r] = await q<{ iex: boolean; solar: boolean }>(
+    `SELECT COALESCE(bool_or(inter_state_schedule_mwh > 0), false) AS iex,
+            COALESCE(bool_or(intra_state_share_mwh > 0), false) AS solar
+       FROM upsldc_energy_account WHERE plant_id = $1`, [plantId]);
+  return { iex: !!r?.iex, solar: !!r?.solar };
+}
+
+/** The height scale the buckets share across months: the largest window's stored OA and its consumption, over them all. */
+export type OaScale = { storedKwh: number; demandKwh: number };
+
+/** One scale for every month's buckets, so a height means the same energy in each. Reads every bucket month. */
+export async function loadOaScale(q: Query, plantId: number): Promise<OaScale> {
+  const scale: OaScale = { storedKwh: 0, demandKwh: 0 };
+  for (const m of await bucketMonths(q, plantId)) {
+    const b = await loadOaBuckets(q, plantId, m);
+    if (!b) continue;
+    for (const w of b.buckets) {
+      scale.storedKwh = Math.max(scale.storedKwh, w.deliveredKwh);
+      scale.demandKwh = Math.max(scale.demandKwh, w.demandKwh);
+    }
+  }
+  return scale;
 }

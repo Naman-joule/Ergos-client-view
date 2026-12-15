@@ -50,6 +50,12 @@ spec:
           args: ["--tier", "fast", "--tables", "banking", "--backfill-days", "730"]
           envFrom: [{ secretRef: { name: ergos-view-sync } }]
           resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 1Gi } }
+        - name: forecast
+          image: ergos-view-sync:2
+          imagePullPolicy: IfNotPresent
+          args: ["--tier", "fast", "--tables", "processed_forecast_data", "--backfill-days", "730"]
+          envFrom: [{ secretRef: { name: ergos-view-sync } }]
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 1Gi } }
         # IEX market prices (DAM, RTM, GDAM) for the IEX prices page's date ranges. Needs IEX_DATABASE_URL in the
         # secret; without it the sync logs a warning and skips these tables.
         - name: iex-prices
