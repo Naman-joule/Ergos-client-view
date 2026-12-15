@@ -8,7 +8,7 @@ const EPS = 0.5;
 
 // Geometry, px. Buckets and bars share one scale (px per kWh), so a height means the same energy in both; the two
 // panels split PLOT_H by what they have to show, and neither gets shorter than MIN_H.
-const PLOT_H = 330, MIN_H = 84, GAP = 44, HEAD = 10;
+const PLOT_H = 200, MIN_H = 70, GAP = 36, HEAD = 10;
 
 /** Axis ticks from 0 up to `max` (in MWh or MVAh), on a 1/2/5 step. */
 function ticksTo(max: number, px: number): number[] {
@@ -27,8 +27,8 @@ function ticksTo(max: number, px: number): number[] {
  * carried; the grid covers the rest of the bar. A grey pipe is a source the window stored but didn't draw on.
  * Only the sources the plant has are drawn: a solar-only plant has no IEX parts, and an IEX-only plant no solar parts.
  */
-export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText, scale, timeline, sources }: {
-  buckets: OaBucket[]; total: OaBucketTotal; partial: boolean; source: 'bill' | 'meter'; oaLabel: string; monthText: string;
+export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText, scale, timeline, sources, back }: {
+  buckets: OaBucket[]; total: OaBucketTotal; partial: boolean; source: 'bill' | 'meter' | 'forecast'; oaLabel: string; monthText: string;
   /** the plant's scale across all months (see loadOaScale): the same height for the same energy in every month */
   scale?: { storedKwh: number; demandKwh: number } | null;
   /** shown right under the bucket and consumption graph (the day slider) */
@@ -36,6 +36,8 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
   /** the sources the plant has over all its months (oaSources): a plant with only one shows only that one; with
    *  neither known, both are shown */
   sources?: OaSources | null;
+  /** the timeline moved back in time: the pipes run the other way */
+  back?: boolean;
 }) {
   const showIex = sources ? sources.iex || !sources.solar : true;
   const showSolar = sources ? sources.solar || !sources.iex : true;
@@ -44,20 +46,25 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
   const maxStored = Math.max(1, scale?.storedKwh ?? 0, ...buckets.map((b) => b.deliveredKwh));
   const maxDemand = Math.max(1, scale?.demandKwh ?? 0, ...buckets.map((b) => b.demandKwh));
   const maxUsed = Math.max(1, ...buckets.map((b) => Math.max(b.iexUsedKwh, b.solarUsedKwh)));
-  const k = PLOT_H / (maxStored + maxDemand);
+  // one scale for both: the larger of the biggest stored and the biggest consumption fills half the plot
+  const k = PLOT_H / 2 / Math.max(maxStored, maxDemand);
   const px = (kwh: number) => Math.round(kwh * k * 10) / 10;
-  const bucketH = Math.max(MIN_H, Math.round(px(maxStored)) + HEAD);
-  const graphH = Math.max(MIN_H, Math.round(px(maxDemand)) + HEAD);
+  // the bucket and the consumption graph are the same size: each is as tall as the taller of the two needs
+  const boxH = Math.max(MIN_H, Math.round(px(maxStored)) + HEAD, Math.round(px(maxDemand)) + HEAD);
+  const bucketH = boxH;
+  const graphH = boxH;
   // the amount left, written on its own part of the bucket when the part is tall enough (it's above the bucket too)
   const chip = (name: string, kwh: number) => (px(kwh) >= 18
     ? <span className="ecv-ov-bk__chip"><span>{name} </span>{mwh(kwh)}</span> : null);
+  // the energy in a consumption segment, written in it when the segment is tall enough (as the ToD view does)
+  const segVal = (kwh: number) => (px(kwh) >= 16 ? <span className="ecv-ov-bk__segval">{inr(kwh / 1000, 1)} {unit}</span> : null);
   const lane = (v: number) => (v > EPS ? 3 + 7 * (v / maxUsed) : 0);
   const idle = buckets.some((b) => (showIex && b.iexKwh > EPS && b.iexUsedKwh <= EPS) || (showSolar && b.solarKwh > EPS && b.solarUsedKwh <= EPS));
   const ticks = ticksTo(maxDemand / 1000, px(maxDemand));
   const tickText = (t: number) => inr(t, ticks.length > 1 && ticks[1]! < 1 ? 2 : 0);
 
   return (
-    <div className="ecv-ov-bk" style={{ '--n': buckets.length, '--bucket': `${bucketH}px`, '--gap': `${GAP}px`, '--graph': `${graphH}px` } as CSSProperties}>
+    <div className={`ecv-ov-bk${back ? ' ecv-ov-bk--back' : ''}`} style={{ '--n': buckets.length, '--bucket': `${bucketH}px`, '--gap': `${GAP}px`, '--graph': `${graphH}px` } as CSSProperties}>
       <div className="ecv-ov-bk__row">
         {buckets.map((b) => (
           <div key={b.tod} className="ecv-ov-bk__head">
@@ -100,15 +107,22 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
                   {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar-used" style={{ height: px(b.solarUsedKwh) }} /> : null}
                   {b.deliveredKwh > EPS && b.leftKwh <= EPS ? <span className="ecv-ov-bk__chip ecv-ov-bk__chip--empty">All used</span> : null}
                 </div>
+                {/* the graph's box: the same size and outline as the bucket above it, so the two read as one size */}
+                <span aria-hidden="true" className="ecv-ov-bk__gbox" />
                 <div className="ecv-ov-bk__bar" role="img"
                   aria-label={`${b.label} consumption in ${monthText}: ${mwh(b.demandKwh)} ${unit}, from ${[
                     showIex ? `IEX ${mwh(b.iexUsedKwh)}` : null,
                     showSolar ? `solar ${mwh(b.solarUsedKwh)}` : null,
                   ].filter(Boolean).join(', ')} and grid ${mwh(b.gridKwh)}`}>
-                  {showIex ? <span className="ecv-ov-bk__l ecv-ov-bk__l--iex" style={{ height: px(b.iexUsedKwh) }} /> : null}
-                  {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar" style={{ height: px(b.solarUsedKwh) }} /> : null}
-                  <span className="ecv-ov-bk__l ecv-ov-bk__l--grid" style={{ height: px(b.gridKwh) }}>{px(b.gridKwh) >= 18 ? <em>Grid</em> : null}</span>
+                  {showIex ? <span className="ecv-ov-bk__l ecv-ov-bk__l--iex" style={{ height: px(b.iexUsedKwh) }}>{segVal(b.iexUsedKwh)}</span> : null}
+                  {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar" style={{ height: px(b.solarUsedKwh) }}>{segVal(b.solarUsedKwh)}</span> : null}
+                  <span className="ecv-ov-bk__l ecv-ov-bk__l--grid" style={{ height: px(b.gridKwh) }}>{segVal(b.gridKwh)}</span>
                 </div>
+                {/* the total on top of the bar, with the dotted line at it (the ToD view's demand line) */}
+                {b.demandKwh > EPS ? <>
+                  <span aria-hidden="true" className="ecv-ov-bk__capline" style={{ bottom: px(b.demandKwh) }} />
+                  <span className="ecv-ov-bk__tot" style={{ bottom: px(b.demandKwh) + 4 }}>{inr(b.demandKwh / 1000, 1)} {unit}</span>
+                </> : null}
                 {pipes.map((p, i) => (
                   <span key={p.key} aria-hidden="true" className={`ecv-ov-bk__pipe ecv-ov-bk__pipe--${p.key}`}
                     style={{ '--x': `${pipes.length === 1 ? 0 : i === 0 ? -11 : 11}px`, '--w': `${lane(p.used)}px`,
@@ -118,6 +132,13 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
             );
           })}
         </div>
+      </div>
+
+      {/* the windows' times and names along the bottom of the graph, as the ToD view labels its periods */}
+      <div className="ecv-ov-bk__row ecv-ov-bk__xaxis">
+        {buckets.map((b) => (
+          <div key={b.tod} className="ecv-ov-bk__xt"><span>{b.label}</span>{b.name ? <b>{b.name}</b> : null}</div>
+        ))}
       </div>
 
       {timeline}

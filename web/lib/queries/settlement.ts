@@ -5,6 +5,8 @@ import {
   iexSettledRate, powerFactor, settledByBlock, todName, todSettlement, type SlotTariffIn, type TodSettlement,
 } from '../settled';
 import { istToday } from '../time';
+import { projectedDemand } from '../oa-timeline';
+import type { OaSeries, OaSeriesMonth } from '../oa-series';
 import { summarise } from './billing';
 import { memoOf, once, tableExists } from './exists';
 import { loadHistory } from './history';
@@ -14,7 +16,7 @@ import { loadEnergyAccount, type EnergyAccountRow } from './upsldc';
 import { slotBlocks, type BillTodIn } from '../bill-savings';
 import {
   billBuckets, isWinterBill, meterEnd, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
-  type BucketWindowIn, type OaBucket, type OaBucketTotal, type OaSources,
+  type BucketRowIn, type BucketWindowIn, type OaBucket, type OaBucketTotal, type OaSources,
 } from '../oa-buckets';
 
 // The Energy page's Settlement tab, and its Excel export: IEX and solar from the OA month (UPSLDC's energy account,
@@ -297,8 +299,9 @@ export interface OaBucketsData {
    *  UPSLDC's periods for the consumption month, the season's default (UP) or the OA month's own periods */
   windowsFrom: 'bill' | 'plant-bill' | 'upsldc' | 'season' | 'oa';
   /** 'bill': the read DISCOM bill's consumption and line loss, kVAh (its grid is the bill's billable units);
-   *  'meter': the plant meter's kWh over each window (this month, or a month whose bill isn't read) */
-  source: 'bill' | 'meter';
+   *  'meter': the plant meter's kWh over each window (this month, or a month whose bill isn't read);
+   *  'forecast': the OA month has no UPSLDC account yet, so its day-ahead forecast stands in */
+  source: 'bill' | 'meter' | 'forecast';
   /** read DISCOM bill: its number and date */
   bill: { no: string | null; date: string | null } | null;
   buckets: OaBucket[]; total: OaBucketTotal;
@@ -306,6 +309,9 @@ export interface OaBucketsData {
   days: { withData: number; to: string | null; partial: boolean };
   /** set for an as-of view: the day the consumption counts up to (month-to-date through it); the OA is the whole month's */
   day?: string;
+  /** consumption projected past the meter: the days projected, at the daily average of the current month's `basisDays`
+   *  days with meter data. Null when nothing is projected (the meter stands, or there's no meter data to average). */
+  projected: { days: number; basisDays: number } | null;
 }
 
 export interface BillWindows { windows: BucketWindowIn[]; from: OaBucketsData['windowsFrom'] }
@@ -359,18 +365,22 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
   const from = `${consumptionMonth}-01`;
   const end = lastDay(consumptionMonth);
   const to = meterEnd(end, today, asOf);
+  const current = today.slice(0, 7);
+  // a month after this one has no meter yet: its consumption is projected from this month's daily average. A day after
+  // today (this month) is metered to today, then projected at the same average up to that day.
+  const future = consumptionMonth > current;
+  const ahead = future ? Number(end.slice(8, 10)) : asOf && asOf > today ? Number(asOf.slice(8, 10)) - Number(today.slice(8, 10)) : 0;
   let account = pre?.account;
   if (!account) {
     const [y, m] = oaMonth.split('-').map(Number) as [number, number];
     account = await loadEnergyAccount(q, plantId, y, m);
   }
-  if (!account.length) return null;
   const issueMonth = addMonths(consumptionMonth, 1);
   const nameOfBlock = blockNames((await tariffSlotsFor(q, plantId, [issueMonth])).get(issueMonth)?.tariff ?? []);
   const partial = end > today;
 
   // a month whose OA adjustment bill has been read: the bill's own figures
-  if (!partial && await tableExists(q, 'electricity_bill_reading')) {
+  if (account.length && !partial && await tableExists(q, 'electricity_bill_reading')) {
     const [r] = await q<{ kind: string; bill_no: string | null; bill_date: string | null; line_loss_pct: number | null; power_factor: number | null }>(
       `SELECT kind, bill_no, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, line_loss_pct::float8 AS line_loss_pct,
               power_factor::float8 AS power_factor
@@ -384,23 +394,90 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
       if (tod.length >= 2 && tod.every((t) => t.hours && t.consumption_kvah != null)) {
         const { buckets, total } = billBuckets({ tod, rows: account, lineLossPct: r.line_loss_pct, pf: r.power_factor, nameOfBlock });
         return { oaMonth, consumptionMonth, windowsFrom: 'bill', source: 'bill', bill: { no: r.bill_no, date: r.bill_date },
-          buckets, total, days: { withData: 0, to: null, partial: false } };
+          buckets, total, days: { withData: 0, to: null, partial: false }, projected: null };
       }
     }
   }
 
   const [win, meter] = await Promise.all([
     billWindows(q, plantId, [{ month: consumptionMonth, oaPeriods: account.map((r) => r.time_period) }]).then((w) => w.get(consumptionMonth)!),
-    pre || from > today ? Promise.resolve(null) : meterByBlock(q, plantId, from, to),
+    // a later month reads this month's meter (through today), for the average it's projected from
+    pre ? Promise.resolve(null) : meterByBlock(q, plantId, future ? `${current}-01` : from, to),
   ]);
   const mm = meter?.get(consumptionMonth);
-  const demandByBlock = pre?.demandByBlock ?? mm?.demandByBlock ?? new Array<number>(96).fill(0);
-  const { buckets, total } = oaBuckets({ windows: win.windows, rows: account, demandByBlock, nameOfBlock });
+  const basis = meter?.get(current) ?? null;
+  const metered = pre?.demandByBlock ?? mm?.demandByBlock ?? new Array<number>(96).fill(0);
+  const demandByBlock = projectedDemand(metered, basis, ahead);
+  // no UPSLDC account for the OA month yet: the day-ahead forecast stands in, per DISCOM window (all models)
+  const forecasted = !account.length;
+  const rows = forecasted ? await forecastRows(q, plantId, oaMonth, win.windows) : account;
+  if (!rows.length) return null;
+  const { buckets, total } = oaBuckets({ windows: win.windows, rows, demandByBlock, nameOfBlock });
   return {
-    oaMonth, consumptionMonth, windowsFrom: win.from, source: 'meter', bill: null, buckets, total,
+    oaMonth, consumptionMonth, windowsFrom: win.from, source: forecasted ? 'forecast' : 'meter', bill: null, buckets, total,
     days: { withData: pre?.withData ?? mm?.withData ?? 0, to: pre ? pre.lastDay : mm?.lastDay ?? null, partial },
+    projected: ahead > 0 && basis && basis.withData > 0 ? { days: ahead, basisDays: basis.withData } : null,
     ...(asOf ? { day: asOf } : {}),
   };
+}
+
+/**
+ * The timeline's series (lib/oa-series.ts): the current month's metered demand per day, through today, and each of this
+ * month's and next month's OA side. The slider works every step out from it in the browser, so one request serves the
+ * whole timeline. Its steps match loadOaBuckets for the same day or month.
+ */
+export async function loadOaSeries(q: Query, plantId: number): Promise<OaSeries> {
+  const today = istToday();
+  const current = today.slice(0, 7);
+  const next = addMonths(current, 1);
+  const monthEndCurrent = lastDay(current);
+  const [thisMonth, nextMonth, meter] = await Promise.all([
+    seriesMonth(q, plantId, current),
+    seriesMonth(q, plantId, next),
+    meterDaily(q, plantId, `${current}-01`, today),
+  ]);
+  return {
+    today, todayIdx: Number(today.slice(8, 10)) - 1, partial: monthEndCurrent > today,
+    meterDates: meter.dates, meterDaily: meter.daily, thisMonth, nextMonth,
+    nextDays: Number(lastDay(next).slice(8, 10)),
+  };
+}
+
+/** One consumption month's OA side, as loadOaBuckets reads it: its OA month's account (or the forecast), its windows. */
+async function seriesMonth(q: Query, plantId: number, consumptionMonth: string): Promise<OaSeriesMonth> {
+  const oaMonth = addMonths(consumptionMonth, -1);
+  const [y, m] = oaMonth.split('-').map(Number) as [number, number];
+  const account = await loadEnergyAccount(q, plantId, y, m);
+  const issueMonth = addMonths(consumptionMonth, 1);
+  const names = blockNames((await tariffSlotsFor(q, plantId, [issueMonth])).get(issueMonth)?.tariff ?? []);
+  const win = (await billWindows(q, plantId, [{ month: consumptionMonth, oaPeriods: account.map((r) => r.time_period) }])).get(consumptionMonth)!;
+  const forecasted = !account.length;
+  const rows = forecasted ? await forecastRows(q, plantId, oaMonth, win.windows) : account;
+  return {
+    consumptionMonth, oaMonth, windowsFrom: win.from, source: forecasted ? 'forecast' : 'meter',
+    windows: win.windows, rows, names: Array.from({ length: 96 }, (_, i) => names(i + 1)),
+  };
+}
+
+/** The metered kWh per block for each day from `from` to `to` (both included): the days with data, in order. */
+async function meterDaily(q: Query, plantId: number, from: string, to: string): Promise<{ dates: string[]; daily: number[][] }> {
+  const rows = await q<{ d: string; block: number; kwh: number }>(`
+    WITH m AS MATERIALIZED (
+      SELECT kwh_delta, (meter_timestamp AT TIME ZONE 'Asia/Kolkata') - $4::interval AS t
+        FROM plant_processed_meter_data
+       WHERE plant_id = $1 AND date BETWEEN $2::date - 1 AND $3::date + 1)
+    SELECT to_char(t::date, 'YYYY-MM-DD') AS d,
+           (extract(hour FROM t) * 4 + floor(extract(minute FROM t) / 15) + 1)::int AS block,
+           sum(kwh_delta)::float8 AS kwh
+      FROM m WHERE t::date BETWEEN $2::date AND $3::date
+     GROUP BY 1, 2 ORDER BY 1, 2`, [plantId, from, to, meterShift()]);
+  const dates: string[] = [];
+  const daily: number[][] = [];
+  for (const r of rows) {
+    if (dates[dates.length - 1] !== r.d) { dates.push(r.d); daily.push(new Array<number>(96).fill(0)); }
+    if (r.block >= 1 && r.block <= 96) daily[daily.length - 1]![r.block - 1]! += r.kwh || 0;
+  }
+  return { dates, daily };
 }
 
 /** A tariff's ToD name per block, for display: "OFF_PEAK_1" → "Off-peak", "normal" → "Normal". */
@@ -429,6 +506,33 @@ export async function plantOaSources(q: Query, plantId: number): Promise<OaSourc
             COALESCE(bool_or(intra_state_share_mwh > 0), false) AS solar
        FROM upsldc_energy_account WHERE plant_id = $1`, [plantId]);
   return { iex: !!r?.iex, solar: !!r?.solar };
+}
+
+/**
+ * The OA month's day-ahead forecast (forecast_type 'day_ahead', every model: the table holds one row per plant, day and
+ * block), as UPSLDC-style rows for oaBuckets: each DISCOM window's energy, in MWh. A plant with only IEX takes it as
+ * IEX; otherwise as solar. The rows name their period as the window's own hours, so each lands in its window.
+ */
+async function forecastRows(q: Query, plantId: number, oaMonth: string, windows: BucketWindowIn[]): Promise<BucketRowIn[]> {
+  const perBlock = await q<{ block: number; kwh: number }>(
+    `SELECT block, (sum(value) / 4)::float8 AS kwh FROM processed_forecast_data
+      WHERE plant_id = $1 AND forecast_type = 'day_ahead' AND date >= $2 AND date <= $3
+      GROUP BY block`, [plantId, `${oaMonth}-01`, lastDay(oaMonth)]);
+  if (!perBlock.length) return [];
+  const kwh = new Map(perBlock.map((r) => [r.block, r.kwh]));
+  const { iex, solar } = await plantOaSources(q, plantId);
+  const toIex = iex && !solar;
+  const rows: BucketRowIn[] = [];
+  for (const w of windows) {
+    const blocks = slotBlocks(w.hours);
+    if (!blocks.length) continue;
+    const mwh = blocks.reduce((s, b) => s + (kwh.get(b) ?? 0), 0) / 1000;
+    // the window's first and last block as an hours range ("5 hrs to 11 hrs"), the form periodBlocks reads
+    const start = Math.floor((blocks[0]! - 1) / 4);
+    const end = (Math.floor((blocks[blocks.length - 1]! - 1) / 4) + 1) % 24;
+    rows.push({ time_period: `${start} hrs to ${end} hrs`, inter_state_schedule_mwh: toIex ? mwh : 0, intra_state_share_mwh: toIex ? 0 : mwh });
+  }
+  return rows;
 }
 
 /** The height scale the buckets share across months: the largest window's stored OA and its consumption, over them all. */

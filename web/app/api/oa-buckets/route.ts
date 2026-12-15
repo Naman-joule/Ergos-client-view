@@ -1,6 +1,8 @@
 import { currentUser } from '@/lib/auth';
+import { addMonths } from '@/lib/bill-month';
+import { daysInMonth } from '@/lib/oa-timeline';
 import { withUser } from '@/lib/db';
-import { loadOaBuckets, loadOaScale, type OaScale } from '@/lib/queries/settlement';
+import { loadOaBuckets, loadOaScale, loadOaSeries, type OaScale } from '@/lib/queries/settlement';
 import { istToday } from '@/lib/time';
 
 export const runtime = 'nodejs';
@@ -47,9 +49,23 @@ export async function GET(req: Request) {
     return json(200, scale);
   }
 
-  // a day: the current month so far; a month: any month up to this one
-  const dayOk = day != null && /^\d{4}-\d{2}-\d{2}$/.test(day) && day.slice(0, 7) === current && day >= `${current}-01` && day <= today;
-  const monthOk = day == null && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= current;
+  // the whole timeline's series: the slider works each step out from it, so it moves without a request per step
+  if (sp.get('series') === '1') {
+    const series = await withUser(user.id, async (q) => {
+      const [plant] = await q<{ plant_id: number }>(`SELECT plant_id FROM plant WHERE plant_id = $1`, [plantId]);
+      if (!plant) return null;
+      return loadOaSeries(q, plantId);
+    });
+    if (!series) return json(404, { error: 'No plant.' });
+    return json(200, series);
+  }
+
+  // a day: any day of the current month (after today, the figures are as of today: no meter data yet); a month: any
+  // month up to next month (next month's OA is the forecast)
+  const next = addMonths(current, 1);
+  const dayOk = day != null && /^\d{4}-\d{2}-\d{2}$/.test(day) && day.slice(0, 7) === current
+    && Number(day.slice(8)) >= 1 && Number(day.slice(8)) <= daysInMonth(current);
+  const monthOk = day == null && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= next;
   if (!dayOk && !monthOk) return json(400, { error: 'Bad request.' });
 
   const data = await withUser(user.id, async (q) => {
