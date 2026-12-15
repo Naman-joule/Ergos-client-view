@@ -1,0 +1,12 @@
+# Every 3 hours at :41 (server time). A bill month is read only when its files are new or changed.
+[Unit]
+Description=ergOS client view: read DISCOM bills, every 3 hours
+
+[Timer]
+OnCalendar=*-*-* 00/3:41:00
+Unit=ergos-view-bill-reader.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
