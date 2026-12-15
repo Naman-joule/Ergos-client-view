@@ -32,14 +32,15 @@ import { Folder, Sheet } from '@/components/ui/Folder';
 import { Track } from '@/components/ui/Track';
 
 // Energy → Settlement: IEX and solar from the OA month, after STU and wheeling losses, settled against the
-// consumption month's metered demand, per UPSLDC time period and per ToD slot of the month the bill is issued.
-// Picked by bill, like Realised savings: the Sep 2026 bill = Aug OA units → Sep consumption → Oct ToD slots.
+// consumption month's metered demand, per UPSLDC time period and per ToD window of the DISCOM's bill: the same
+// windows as the Overview's OA buckets, so the two agree. Picked by bill, like Realised savings: the Sep 2026 bill =
+// Aug OA units → Sep consumption, issued in October.
 
 const kwh = (v: number) => inr(Math.round(v));
 const mwh = (v: number) => inr(v, 3);
 const mwhTile = (kwhV: number) => inr(kwhV / 1000, 2);
 const share = (part: number, whole: number) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : '—');
-const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD slot' };
+const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD window' };
 const STU = pctLabel(STU_LOSS), WHEEL = pctLabel(WHEELING_LOSS);
 const KEEP = ((1 - STU_LOSS) * (1 - WHEELING_LOSS)).toFixed(4);
 const Mono = ({ children }: { children: ReactNode }) => <span className="ecv-info__mono">{children}</span>;
@@ -103,7 +104,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
   </>;
   const below = (
     <p className="ecv-clientnote ecv-billnote">
-      The {use} bill settles IEX and solar power from {oa} against {use}’s consumption, slot by slot, on {issue}’s ToD slots (the month the bill is issued).
+      The {use} bill settles IEX and solar power from {oa} against {use}’s consumption, window by window, in the DISCOM bill’s ToD windows. The bill is issued in {issue}.
       Settled units are what reaches the meter after {STU} STU and {WHEEL} wheeling losses.
     </p>
   );
@@ -139,8 +140,9 @@ export async function SettlementView({ sp }: { sp: SP }) {
   const s = data.settlement;
   const t = s.total;
   const pf = s.pf;
-  const tariffFrom = data.tariffFrom ? monthLabel(data.tariffFrom) : null;
-  const slotsFrom = tariffFrom ?? issue;
+  // whose ToD windows these are, for the captions
+  const windowsOf = { bill: `the ${use} DISCOM bill’s ToD windows`, 'plant-bill': 'the DISCOM’s ToD windows, from the plant’s latest bill',
+    upsldc: `UPSLDC’s time periods for ${use}`, season: 'the DISCOM’s ToD windows for the season', oa: `UPSLDC’s time periods for ${oa}` }[data.windowsFrom];
   const noMeter = data.days.withData === 0;
   const exportHref = `/api/export/settlement?plant=${sel.plant.plant_id}&bill=${bm.bill}`;
 
@@ -154,7 +156,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
 
   const download = (
     <a className="eg-btn eg-btn--primary ecv-sx-download" download href={exportHref}
-      title="Excel workbook: By ToD slot, By time period, Block-wise consumption and Bills with excess sheets">
+      title="Excel workbook: By ToD window, By time period, Block-wise consumption and Bills with excess sheets">
       <Icon name="download" size={16} />Download Excel
     </a>
   );
@@ -174,7 +176,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
     <Shell user={user} page="energy" energy="settlement" title={['ToD', 'settlement']} liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} dataTo={view.dataTo}>
       {fellBack ? <Notice>No UPSLDC energy account for {sel.plant.name} for {monthLabel(addMonths(asked.bill, -1))} yet. Showing the {use} bill, the latest one loaded.</Notice> : null}
       {noMeter ? <Notice>No meter data for {sel.plant.name} in {use}, so consumption and grid units can’t be worked out. The settled IEX and solar units are shown.</Notice> : null}
-      {tariffFrom ? <Notice>{issue}’s DISCOM tariff isn’t in the master yet, so the ToD slots are {tariffFrom}’s.</Notice> : null}
+      {data.windowsFrom === 'bill' && !noMeter && !data.days.partial ? <Notice>Consumption here is from the plant meter. The DISCOM’s {use} bill can split the day differently between its windows, so grid and excess may differ from the bill; Overview shows the bill’s own figures.</Notice> : null}
       {scopeBar(false, <>{controls}{download}</>)}
 
       <div className={`ecv-sx${loaded.spec.theme.palette !== 'harmony' ? ` eg-pal-${loaded.spec.theme.palette}` : ''}`}>
@@ -183,7 +185,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
         <span className="ecv-sx-chain__arrow" aria-hidden="true"><Icon name="arrow-right" size={18} /></span>
         <SxStep icon="bolt" kicker="Consumption month" month={use} note={noMeter ? 'No meter data yet' : `Metered ${formatRange(data.days.from, data.days.to)}${data.days.partial ? ' so far' : ''}`} />
         <span className="ecv-sx-chain__arrow" aria-hidden="true"><Icon name="arrow-right" size={18} /></span>
-        <SxStep icon="receipt" kicker="Bill issued" month={issue} note={tariffFrom ? `Priced on ${short(tariffFrom)}’s ToD slots` : 'Its ToD slots price the bill'} />
+        <SxStep icon="receipt" kicker="Bill issued" month={issue} note="Settles each ToD window on its own" />
         {provisional ? <Chip tone="warning" lg><Icon name="clock" size={14} />Provisional</Chip> : <Chip tone="accent" lg><Icon name="check" size={14} />Final</Chip>}
       </section>
 
@@ -220,7 +222,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
             date={noMeter ? use : `${formatRange(data.days.from, data.days.to)} · ${data.days.withData} of ${data.days.inRange} days`}
             value={noMeter ? '—' : mwhTile(t.demandKwh)} unit="MWh" foot={noMeter ? 'No meter data' : `${share(t.iexUsedKwh, t.demandKwh)} met by IEX`} />
           <StatTile series="grid" label="Grid after settlement" icon="grid"
-            date={noMeter ? use : t.gridKwh > EPS ? slotList(s.slots.filter((x) => x.gridKwh > EPS).map((x) => x.slot)) : 'No slot short'}
+            date={noMeter ? use : t.gridKwh > EPS ? slotList(s.slots.filter((x) => x.gridKwh > EPS).map((x) => x.slot)) : 'No window short'}
             value={noMeter ? '—' : mwhTile(t.gridKwh)} unit="MWh" foot={noMeter ? 'No meter data' : `${share(t.gridKwh, t.demandKwh)} of consumption`} />
           <StatTile series="iex" label="Excess IEX" icon="exchange"
             date={hasExcessIex ? slotList(excessIexSlots) + tag : 'Within consumption'}
@@ -230,7 +232,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
           <StatTile series="solar" label="Excess solar" icon="solar"
             date={!noMeter && t.excessSolarKwh > EPS ? slotList(s.slots.filter((x) => x.excessSolarKwh > EPS).map((x) => x.slot)) + tag : 'Within consumption'}
             value={noMeter ? '—' : mwhTile(t.excessSolarKwh)} unit="MWh"
-            foot={!noMeter && t.excessSolarKwh > EPS ? 'Can’t carry to another slot' : noMeter ? 'No meter data' : 'All solar used'} />
+            foot={!noMeter && t.excessSolarKwh > EPS ? 'Can’t carry to another window' : noMeter ? 'No meter data' : 'All solar used'} />
         </div>
       </div>
 
@@ -241,43 +243,44 @@ export async function SettlementView({ sp }: { sp: SP }) {
         <div className="ecv-banner ecv-banner--warn" role="status"><Icon name="exchange" size={18} />
           <span>The {use} bill settled <b>{kwh(t.excessKwh)} kWh</b> beyond consumption in {slotList(excessSlots)}
             {hasExcessIex ? <>, of which <b>{kwh(t.excessIexKwh)} kWh was IEX</b>{excessIexRs != null ? <> ({rs(excessIexRs)})</> : null}</> : <>, all of it solar</>}.
-            {' '}Excess in one ToD slot can’t be used in another.</span></div>
+            {' '}Excess in one ToD window can’t be used in another.</span></div>
       ) : null}
 
-      <Card title="Slot by slot"
-        sub={`Each slot settles on its own, so one slot’s surplus can’t cover another’s shortfall · IEX is set against consumption before solar · ${slotsFrom}’s ToD slots · each bar is scaled to its own slot`}
+      <Card title="Window by window"
+        sub={`Each ToD window settles on its own, so one window’s surplus can’t cover another’s shortfall · IEX is set against consumption before solar · ${windowsOf} · each bar is scaled to its own window`}
         actions={<SxLegend metered={!noMeter} />}>
         <div className="ecv-sx-slots">
-          {s.slots.map((x) => <SlotCard key={x.slot} f={x} name={SLOT[x.slot] ?? x.slot} hours={x.hours} window={slotWindow(x.periods)}
+          {s.slots.map((x) => <SlotCard key={x.slot} f={x} name={SLOT[x.slot] ?? x.slot} hours={x.hours}
+            window={[x.name, !x.periods.length ? 'no UPSLDC period' : sameHours(slotWindow(x.periods), x.slot) ? null : `UPSLDC ${slotWindow(x.periods)}`].filter(Boolean).join(' · ')}
             noMeter={noMeter} iexRate={iexRate} />)}
         </div>
       </Card>
 
       <Suspense fallback={<ConsumptionTodLoading use={use} />}>
         <ConsumptionTod userId={user.id} plantId={sel.plant.plant_id} plant={sel.plant.name} month={bm.bill} today={today} oa={oa}
-          slotByBlock={billSlotByBlock(s.periods)} slotsFrom={slotsFrom}
+          windows={s.slots.map((x) => ({ slot: x.slot, name: x.name ?? null, blocks: x.blocks ?? [] }))} windowsOf={windowsOf}
           mtdHref={href('/energy', { ...base, preset: 'mtd', month: bm.bill !== current ? bm.bill : null })} />
       </Suspense>
 
       <Card title="Average day"
-        sub={`${sel.plant.name} · ${use}, average over ${data.days.withData || 1} day${data.days.withData === 1 ? '' : 's'} · settled units spread evenly over each UPSLDC period · ${slotsFrom}’s ToD slots shaded`}>
+        sub={`${sel.plant.name} · ${use}, average over ${data.days.withData || 1} day${data.days.withData === 1 ? '' : 's'} · settled units spread evenly over each UPSLDC period · ${windowsOf} shaded`}>
         <SettlementProfile demand={data.demandByBlock} iex={data.settledBlocks.iex} solar={data.settledBlocks.solar}
           days={data.days.withData} slotByBlock={data.slotByBlock}
           aria={`Average day in ${use}: consumption against settled IEX and solar, per 15-minute block`} />
       </Card>
 
-      <Card title="Settlement by ToD slot"
-        sub={`kWh · ${slotsFrom}’s ToD slots${iexRate != null ? ` · excess IEX ₹ at ${oa}’s IEX cost per settled kWh plus ₹0.49 CSS` : ''}`}
+      <Card title="Settlement by ToD window"
+        sub={`kWh · ${windowsOf}${iexRate != null ? ` · excess IEX ₹ at ${oa}’s IEX cost per settled kWh plus ₹0.49 CSS` : ''}`}
         actions={smallDownload}>
         <div className="ecv-table-wrap">
           <table className="ecv-table ecv-sx-table">
             <thead>
               <tr>
-                <th>ToD slot</th><th className="num">IEX settled</th><th className="num">Solar settled</th>
+                <th>ToD window</th><th className="num">IEX settled</th><th className="num">Solar settled</th>
                 <th className="num">Consumed</th><th className="num">IEX used</th><th className="num">Solar used</th><th className="num">Grid</th>
                 <th className="num"><span className="ecv-th-info">Excess IEX
                   <InfoTip label="How excess IEX is worked out"><Mono>Excess IEX = max(0, IEX settled − consumption)<br />₹ = excess IEX × {iexRate != null ? `₹${iexRate.toFixed(4)}` : 'IEX rate'} per kWh</Mono>
-                    <span className="ecv-info__note">IEX is set against the slot’s consumption before solar. The rate is {oa}’s IEX cost (obligation reports) ÷ IEX units settled, plus ₹0.49 CSS.</span></InfoTip></span></th>
+                    <span className="ecv-info__note">IEX is set against the window’s consumption before solar. The rate is {oa}’s IEX cost (obligation reports) ÷ IEX units settled, plus ₹0.49 CSS.</span></InfoTip></span></th>
                 <th className="num">Excess IEX ₹</th>
                 <th className="num"><span className="ecv-th-info">Excess solar
                   <InfoTip label="How excess solar is worked out"><Mono>Excess solar = max(0, settled − consumption) − excess IEX</Mono></InfoTip></span></th>
@@ -286,7 +289,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
             <tbody>
               {s.slots.map((x) => (
                 <tr key={x.slot}>
-                  <th scope="row" className="nowrap">{SLOT[x.slot] ?? x.slot}<small>{slotWindow(x.periods)}</small></th>
+                  <th scope="row" className="nowrap">{SLOT[x.slot] ?? x.slot}{x.name ? <small>{x.name}</small> : null}</th>
                   <td className="num">{kwh(x.iexKwh)}</td>
                   <td className="num">{kwh(x.solarKwh)}</td>
                   <td className="num">{noMeter ? '—' : kwh(x.demandKwh)}</td>
@@ -315,7 +318,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
         </div>
       </Card>
 
-      <Card title="By UPSLDC time period" sub={`${oa} energy account · periods in one ToD slot net against each other · PF ${pf}`}>
+      <Card title="By UPSLDC time period" sub={`${oa} energy account · periods in one ToD window net against each other · PF ${pf}`}>
         <div className="ecv-table-wrap">
           <table className="ecv-table ecv-sx-table">
             <thead>
@@ -332,13 +335,13 @@ export async function SettlementView({ sp }: { sp: SP }) {
                   <InfoTip label="Where consumption comes from"><span className="ecv-info__note">The plant meter’s kWh in the period’s 15-minute blocks, summed over {use}: the same readings as the Energy page.</span></InfoTip></span><small>kWh</small></th>
                 <th className="num"><span className="ecv-th-info">Difference
                   <InfoTip label="Why periods show a difference, not grid"><Mono>Settled − consumption (negative: short)</Mono>
-                    <span className="ecv-info__note">The bill nets the periods within each ToD slot, so a period’s surplus covers another period’s shortfall in the same slot. Grid and excess are settled per slot, above.</span></InfoTip></span><small>kWh</small></th>
+                    <span className="ecv-info__note">The bill nets the periods within each ToD window, so a period’s surplus covers another period’s shortfall in the same window. Grid and excess are settled per window, above.</span></InfoTip></span><small>kWh</small></th>
               </tr>
             </thead>
             <tbody>
               {s.periods.map((p) => (
                 <tr key={p.label}>
-                  <th scope="row" className="nowrap">{periodLabel(p.label)}{p.tod ? <small>{p.tod}{p.mixed ? ' (slot it starts in)' : ''}</small> : null}</th>
+                  <th scope="row" className="nowrap">{periodLabel(p.label)}{p.tod && !sameHours(periodLabel(p.label), p.tod) ? <small>settles in {p.tod}</small> : null}</th>
                   <td className="num">{mwh(p.aMwh)}</td>
                   <td className="num">{mwh(p.bMwh)}</td>
                   <td className="num">{mwh(p.cMwh)}</td>
@@ -369,6 +372,9 @@ export async function SettlementView({ sp }: { sp: SP }) {
     </Shell>
   );
 }
+
+/** "05:00 – 11:00" and "05:00–11:00" are the same hours. */
+const sameHours = (a: string, b: string) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
 
 /** A UPSLDC slot's periods as one window when they run on (05:00 – 11:00, 11:00 – 17:00 → 05:00 – 17:00). */
 function slotWindow(periods: string[]): string {
@@ -401,8 +407,8 @@ function SxLegend({ metered }: { metered: boolean }) {
   );
 }
 
-/** One ToD slot: consumed against settled, a bar of IEX used, solar used, grid and excess (hatched), scaled to the
- *  slot's own larger figure, with a mark where consumption ends; then the figures. */
+/** One ToD window: consumed against settled, a bar of IEX used, solar used, grid and excess (hatched), scaled to the
+ *  window's own larger figure, with a mark where consumption ends; then the figures. */
 function SlotCard({ f, name, hours, window, noMeter, iexRate }: {
   f: SettlementFigures; name: string; hours: number; window: string; noMeter: boolean; iexRate: number | null;
 }) {
@@ -451,14 +457,14 @@ const dayMon = (d: string) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5,
 
 /** Every bill of the plant with a UPSLDC account, newest first: which ones settle more than was consumed. */
 /**
- * The consumption month's metered energy by the bill's ToD slots, netted over the month as the bill settles a slot:
+ * The consumption month's metered energy by the bill's ToD windows, netted over the month as the bill settles a window:
  * IEX first, then solar, banking as drawn; grid is what's left (lib/settled.ts netMeteredSlot). Month to date shows
  * the same readings 15 minutes at a time, where midday surplus solar sits beside evening grid; here that surplus
  * covers the grid. Loaded in its own read so the rest of the page shows first.
  */
-async function ConsumptionTod({ userId, plantId, plant, month, today, oa, slotByBlock, slotsFrom, mtdHref }: {
+async function ConsumptionTod({ userId, plantId, plant, month, today, oa, windows, windowsOf, mtdHref }: {
   userId: number; plantId: number; plant: string; month: string; today: string; oa: string;
-  slotByBlock: (string | null)[]; slotsFrom: string; mtdHref: string;
+  windows: { slot: string; name: string | null; blocks: number[] }[]; windowsOf: string; mtdHref: string;
 }) {
   const from = `${month}-01`;
   if (from > today) return null;
@@ -467,8 +473,10 @@ async function ConsumptionTod({ userId, plantId, plant, month, today, oa, slotBy
   const data = await withUser(userId, (q) => loadHistory(q, plantId, { from, to, preset: 'mtd', clamped: false, month }, { detail: true }));
   const range = formatRange(from, to);
   const days = data.totals.daysWithData;
+  const slotByBlock = new Array<string | null>(96).fill(null);
+  for (const w of windows) for (const b of w.blocks) slotByBlock[b - 1] = w.slot;
 
-  // the month's meter readings per slot (each block as Month to date allocates it), then netted per slot
+  // the month's meter readings per window (each block as Month to date allocates it), then netted per window
   type Sum = { demand: number; iex: number; solar: number; bank: number; grid: number; gridRs: number; gridPriced: number };
   const sums = new Map<string, Sum>();
   for (const b of data.blocks ?? []) {
@@ -479,11 +487,11 @@ async function ConsumptionTod({ userId, plantId, plant, month, today, oa, slotBy
     if (b.gridRate != null && b.gridKwh > 0) { t.gridRs += b.gridKwh * b.gridRate; t.gridPriced += b.gridKwh; }
     sums.set(k, t);
   }
-  const order = ['off-peak', 'normal', 'peak', 'other'];
-  const slots: NettedSlotProps[] = [...sums.entries()].sort(([x], [y]) => order.indexOf(x) - order.indexOf(y)).map(([k, t]) => {
+  const slots: NettedSlotProps[] = windows.filter((w) => sums.has(w.slot)).map(({ slot: k, name }) => {
+    const t = sums.get(k)!;
     const bars = blockRuns(slotByBlock, k);
     return {
-      slot: k, name: SLOT[k] ?? k, window: blockWindows(slotByBlock, k), bars,
+      slot: k, name: name ?? (k === 'other' ? 'No ToD window' : k), window: blockWindows(slotByBlock, k), bars,
       hours: bars.reduce((h, [a, b]) => h + (b - a) / 4, 0),
       n: netMeteredSlot({ demandKwh: t.demand, iexKwh: t.iex, solarKwh: t.solar, bankKwh: t.bank, blockGridKwh: t.grid }),
       gridRate: t.gridPriced > 0 ? t.gridRs / t.gridPriced : null,
@@ -493,7 +501,7 @@ async function ConsumptionTod({ userId, plantId, plant, month, today, oa, slotBy
   const hasBank = slots.some((x) => x.n.bankKwh > 0.5);
   return (
     <Card title={`ToD consumption, ${monthLabel(month)}`}
-      sub={`${plant} · ${range} · metered, netted over the month in each of ${slotsFrom}’s ToD slots (the bill’s): IEX first, then solar; grid is what’s left`}
+      sub={`${plant} · ${range} · metered, netted over the month in ${windowsOf}: IEX first, then solar; grid is what’s left`}
       actions={<a className="eg-btn eg-btn--sm" href={mtdHref}>15-minute view<Icon name="arrow-right" size={14} /></a>}>
       {slots.length && days ? <>
         <div className="ecv-nx-legend">
@@ -507,22 +515,14 @@ async function ConsumptionTod({ userId, plantId, plant, month, today, oa, slotBy
         </div>
         <NettedTodChart slots={slots} days={days} />
         <p className="eg-card__sub ecv-footnote">
-          Bar width is the slot’s hours; height is average kW over {days} day{days === 1 ? '' : 's'}; the label above each bar is the slot’s consumption.
-          Solar generated beyond demand at one time of day covers grid drawn at another in the same slot
-          {offset > 0.5 ? ` (${inr(offset / 1000, 1)} MWh this month)` : ''}, so only solar beyond the whole slot’s consumption is excess.
-          These are {monthLabel(month)}’s own metered IEX and solar; the slot table above settles {oa}’s UPSLDC units.
+          Bar width is the window’s hours; height is average kW over {days} day{days === 1 ? '' : 's'}; the label above each bar is the window’s consumption.
+          Solar generated beyond demand at one time of day covers grid drawn at another in the same window
+          {offset > 0.5 ? ` (${inr(offset / 1000, 1)} MWh this month)` : ''}, so only solar beyond the whole window’s consumption is excess.
+          These are {monthLabel(month)}’s own metered IEX and solar; the cards above settle {oa}’s UPSLDC units.
         </p>
       </> : <p className="eg-muted">No meter data for {monthLabel(month)} yet.</p>}
     </Card>
   );
-}
-
-/** Each block's slot as the bill settles it: the slot its UPSLDC period starts in (the slot table's grouping);
- *  null for a block no period covers. */
-function billSlotByBlock(periods: { blocks: number[]; slot: string | null }[]): (string | null)[] {
-  const out = new Array<string | null>(96).fill(null);
-  for (const p of periods) for (const b of p.blocks) if (b >= 1 && b <= 96) out[b - 1] = p.slot ?? 'other';
-  return out;
 }
 
 /** The slot's runs of blocks as [start, end) indexes (0–96), e.g. Peak 19–03 → [[0, 12], [76, 96]]. */
@@ -580,8 +580,8 @@ function ExcessHistory({ bills, plant, billHref, current, exportHref }: {
   const withExcess = bills.filter((b) => b.excessKwh > EPS);
   const withIex = bills.filter((b) => b.excessIexKwh > EPS);
   const sub = withExcess.length
-    ? `${plant} · ${withExcess.length} of ${bills.length} bill${bills.length === 1 ? '' : 's'} settle more than was consumed in a ToD slot${withIex.length ? `; ${withIex.length} with excess IEX` : ', all of it solar'}`
-    : `${plant} · none of ${bills.length} bill${bills.length === 1 ? '' : 's'} settles more than was consumed`;
+    ? `${plant} · ${withExcess.length} of ${bills.length} bill${bills.length === 1 ? '' : 's'} settle more than the plant meter shows was consumed in a ToD window${withIex.length ? `; ${withIex.length} with excess IEX` : ', all of it solar'}`
+    : `${plant} · none of ${bills.length} bill${bills.length === 1 ? '' : 's'} settles more than the plant meter shows was consumed`;
   return (
     <Card title="Bills with excess" sub={sub}
       actions={exportHref ? <a className="eg-btn eg-btn--sm ecv-sx-download" download href={exportHref} title="The Excel workbook includes a Bills with excess sheet">

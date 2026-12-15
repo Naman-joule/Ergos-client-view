@@ -295,13 +295,19 @@ export interface SettlementFigures {
 }
 
 export interface SettlementPeriod extends SettlementFigures {
-  label: string; blocks: number[]; hours: number; slot: TodSlot | null; tod: string; mixed: boolean;
+  /** `slot`: the ToD slot it starts in, or (windowSettlement) the bill window it goes to */
+  label: string; blocks: number[]; hours: number; slot: string | null; tod: string; mixed: boolean;
 }
-export interface SettlementSlot extends SettlementFigures { slot: TodSlot | 'other'; hours: number; periods: string[] }
+export interface SettlementSlot extends SettlementFigures {
+  /** 'off-peak' | 'normal' | 'peak', or (windowSettlement) the bill window, "05:00–11:00"; 'other' for neither */
+  slot: string; hours: number; periods: string[];
+  /** a bill window's ToD name ("Normal") and its blocks (1–96) */
+  name?: string | null; blocks?: number[];
+}
 export interface TodSettlement { periods: SettlementPeriod[]; slots: SettlementSlot[]; total: SettlementFigures; pf: number }
 
 const num = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-const zeroFigures = (): SettlementFigures => ({ aMwh: 0, bMwh: 0, cMwh: 0, stuLossKwh: 0, wheelingLossKwh: 0, lossKwh: 0,
+export const zeroFigures = (): SettlementFigures => ({ aMwh: 0, bMwh: 0, cMwh: 0, stuLossKwh: 0, wheelingLossKwh: 0, lossKwh: 0,
   iexKwh: 0, solarKwh: 0, settledKwh: 0, baseKvah: 0, demandKwh: 0, gridKwh: 0, excessKwh: 0,
   excessIexKwh: 0, excessSolarKwh: 0, iexUsedKwh: 0, solarUsedKwh: 0, netKwh: 0 });
 
@@ -332,7 +338,7 @@ export function netMeteredSlot({ demandKwh, iexKwh, solarKwh, bankKwh, blockGrid
 export type NettedSlot = ReturnType<typeof netMeteredSlot>;
 
 const FIGURE_KEYS = Object.keys(zeroFigures()) as (keyof SettlementFigures)[];
-function addFigures(a: SettlementFigures, b: SettlementFigures): void {
+export function addFigures(a: SettlementFigures, b: SettlementFigures): void {
   for (const k of FIGURE_KEYS) a[k] += b[k];
 }
 const SLOT_ORDER: (TodSlot | 'other')[] = ['off-peak', 'normal', 'peak', 'other'];
@@ -365,7 +371,7 @@ export function todSettlement({ rows, demandByBlock, tariff, pf = POWER_FACTOR }
     };
   });
   const total = zeroFigures();
-  const bySlot = new Map<TodSlot | 'other', SettlementSlot>();
+  const bySlot = new Map<string, SettlementSlot>();
   for (const p of periods) {
     const key = p.slot ?? 'other';
     const s = bySlot.get(key) ?? { ...zeroFigures(), slot: key, hours: 0, periods: [] };

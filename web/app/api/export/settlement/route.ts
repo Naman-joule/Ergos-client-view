@@ -15,7 +15,7 @@ const slug = (s: string) => s.replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
 
 /**
  * GET /api/export/settlement?plant=<id>&bill=<YYYY-MM>
- * Excel workbook of the Energy page's Settlement tab: By ToD slot, By time period, Block-wise consumption and Bills with excess.
+ * Excel workbook of the Energy page's Settlement tab: By ToD window, By time period, Block-wise consumption and Bills with excess.
  * Access is decided by the database: the plant must be visible to the signed-in user (RLS).
  */
 export async function GET(req: Request) {
