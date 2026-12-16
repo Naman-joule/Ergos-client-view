@@ -8,7 +8,7 @@ Use this on the ergOS server when it does not run Kubernetes. With Kubernetes, u
 | `ergos-view-sync-slow.timer` | hourly (:11) | clients, plants, tariffs, master tariffs, open access charges |
 | `ergos-view-sync-freshness.timer` | every 10 min | fails if no successful fast run in 35 min |
 | `ergos-view-ctu-losses.timer` | every 3 h (:23) | CTU transmission loss % per week from Grid-India (table ctu_transmission_loss) |
-| `ergos-view-bill-reader.timer` | every 3 h (:41) | DISCOM bill figures, read by Claude from the uploaded bills (tables electricity_bill_reading, _tod) |
+| `ergos-view-bill-reader.timer` | every 5 min | DISCOM bill figures, read by Claude from the uploaded bills (tables electricity_bill_reading, _tod) |
 
 ## Install (once, as root, from the repo root)
 

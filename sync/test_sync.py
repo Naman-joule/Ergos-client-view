@@ -43,6 +43,13 @@ class ForecastTableConfig(unittest.TestCase):
         self.assertEqual(mock_cols.call_args_list[0].args, (src, "proccessed_forecast_data"))
         self.assertEqual(mock_cols.call_args_list[1].args, (tgt, "processed_forecast_data"))
 
+    def test_plant_market_mapping_config(self):
+        t = BY_NAME["plant_market_mapping"]
+        self.assertEqual(t.mode, "upsert")
+        self.assertEqual(t.tiers, frozenset({"fast", "slow"}))
+        self.assertEqual(t.pk, ("id",))
+        self.assertEqual(t.plant_column, "plant_id")
+
 
 class TargetUrlResolution(unittest.TestCase):
     def test_prefers_target_database_url(self):

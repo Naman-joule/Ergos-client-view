@@ -126,5 +126,57 @@ class WireTest(unittest.TestCase):
         self.assertIn("TOD-1 billable_kvah", r.notes)
         self.assertEqual(r.totals.consumption_kvah, 1407700)
 
+    def test_figures_are_kept_with_their_page_boxes(self):
+        from bill_reader import from_wire
+        w = {"kind": "other", "figures": [{"key": "tod.2.amount", "file": "a.pdf", "page": 1,
+                                           "x": 0.61, "y": 0.42, "w": 0.09, "h": 0.015}]}
+        r = from_wire(w)
+        self.assertEqual(len(r.figures), 1)
+        self.assertEqual((r.figures[0].key, r.figures[0].page), ("tod.2.amount", 1))
+        self.assertEqual(r.figures[0].x, 0.61)
+        self.assertEqual(from_wire({"kind": "other"}).figures, [])
+
+
+class TargetAndPagesTest(unittest.TestCase):
+    def test_target_without_reading_tables_is_refused(self):
+        from bill_reader import reading_table_present
+
+        class Row(dict):
+            pass
+
+        class Cur:
+            def __init__(self, ok):
+                self.ok = ok
+
+            def fetchone(self):
+                return Row(ok=self.ok)
+
+        class Conn:
+            def __init__(self, ok):
+                self.ok = ok
+
+            def execute(self, sql):
+                return Cur(self.ok)
+
+        self.assertFalse(reading_table_present(Conn(False)))
+        self.assertTrue(reading_table_present(Conn(True)))
+
+    def test_image_is_one_jpeg_page(self):
+        import io
+        from PIL import Image
+        from bill_reader import render_bill_pages
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 400), "white").save(buf, "JPEG")
+        out = render_bill_pages([("scan.jpg", "image/jpeg", buf.getvalue())], [7])
+        self.assertEqual(list(out), [7])
+        page, width, height, jpg = out[7][0]
+        self.assertEqual((page, width, height), (1, 300, 400))
+        self.assertEqual(jpg[:2], b"\xff\xd8")
+
+    def test_unreadable_file_is_left_out(self):
+        from bill_reader import render_bill_pages
+        self.assertEqual(render_bill_pages([("bad.pdf", "application/pdf", b"not a pdf")], [9]), {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,6 +77,16 @@ class Totals(BaseModel):
     billable_kvah: Optional[float]
 
 
+class FigureBox(BaseModel):
+    key: str = Field(description="Which figure: a charge key from the list in the prompt, e.g. energy, fppa, tod.2.amount")
+    file: str = Field(description="The file it is printed in, as named at 'File:' in the request")
+    page: int = Field(description="Page of that file, from 1")
+    x: float = Field(description="Left edge of the box, as a fraction of the page width (0 to 1)")
+    y: float = Field(description="Top edge of the box, as a fraction of the page height (0 to 1)")
+    w: float = Field(description="Width of the box, as a fraction of the page width")
+    h: float = Field(description="Height of the box, as a fraction of the page height")
+
+
 class BillReading(BaseModel):
     kind: Literal["oa_adjustment", "other"] = Field(
         description="'oa_adjustment' for an Open Access Adjustment / Settlement bill with the OA units table; else 'other'")
@@ -107,6 +117,8 @@ class BillReading(BaseModel):
     tod: list[TodRow] = Field(description="The consumption table, one row per ToD slot, without the Total row")
     totals: Optional[Totals] = Field(description="The consumption table's Total row")
     notes: Optional[str] = Field(description="Anything unreadable or ambiguous, in a sentence or two; else null")
+    figures: list[FigureBox] = Field(default_factory=list,
+                                     description="Where each printed figure sits on its page, as the prompt describes")
 
 
 # Structured output allows at most 16 nullable fields, so the request asks for each optional figure as text ("" when
@@ -135,7 +147,8 @@ def _wire_model(model: type[BaseModel], name: str, nested: dict) -> type[BaseMod
 
 TodRowWire = _wire_model(TodRow, "TodRow", {})
 TotalsWire = _wire_model(Totals, "Totals", {})
-BillReadingWire = _wire_model(BillReading, "BillReading", {"tod": list[TodRowWire], "totals": TotalsWire})
+BillReadingWire = _wire_model(BillReading, "BillReading",
+                              {"tod": list[TodRowWire], "totals": TotalsWire, "figures": list[FigureBox]})
 
 
 def _from_wire(model: type[BaseModel], data: dict, bad: list[str], where: str) -> dict:
@@ -162,9 +175,10 @@ def from_wire(w: BaseModel | dict) -> BillReading:
     d = w.model_dump() if isinstance(w, BaseModel) else dict(w)
     bad: list[str] = []
     top = _from_wire(BillReading, d, bad, "")
-    top["tod"] = [TodRow(**_from_wire(TodRow, t, bad, f"TOD-{t.get('tod')} ")) for t in d.get("tod") or []]
+    top["tod"] =[TodRow(**_from_wire(TodRow, t, bad, f"TOD-{t.get('tod')} ")) for t in d.get("tod") or []]
     tot = d.get("totals")
     top["totals"] = Totals(**_from_wire(Totals, tot, bad, "Total ")) if tot else None
+    top["figures"] = [FigureBox(**f) for f in d.get("figures") or []]
     if bad:
         top["notes"] = "; ".join(filter(None, [top.get("notes"), "Not numbers: " + ", ".join(bad)]))
     return BillReading(**top)
@@ -188,7 +202,14 @@ Copy every figure exactly as printed, with all its decimals; don't round or reco
 figure the bill doesn't print or you can't read with confidence, and say which in notes. Months as YYYY-MM \
 (e.g. "Aug-2026" → "2026-08"), dates as YYYY-MM-DD. Amounts in rupees as plain numbers (no commas); keep a minus sign \
 where the bill shows one (FPPA is often negative). If the files are not an open access adjustment bill (for example \
-a regular monthly bill with no OA units table), set kind to "other", fill in what applies, and leave tod empty."""
+a regular monthly bill with no OA units table), set kind to "other", fill in what applies, and leave tod empty.
+
+Also give the figures' places on the page, in figures: one entry for each printed figure below that the bill prints, \
+with the box around the printed number only (not its label), as fractions of the page's width and height, measured \
+from the page's top left. Keys: energy, fixed, minimum, excess_demand, low_pf, ed (electricity duty), lpsc, \
+current_bill, fppa, arrear, rebate, net_payable; and for each ToD slot N as printed (1 for TOD-1): tod.N.billable_kvah, \
+tod.N.rate, tod.N.amount. Give the file name from the request and the page of that file. Leave out any you can't \
+place with confidence."""
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -392,6 +413,47 @@ def read_bill(client, files: list[tuple[str, str, bytes]]) -> tuple[BillReading,
 # database
 # ---------------------------------------------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------------------------------------------
+# the bill's pages as images, for the app to show beside the calculation
+# ---------------------------------------------------------------------------------------------------------------
+
+PAGE_DPI = 200
+PAGE_JPEG_QUALITY = 85
+
+
+def render_pages(ctype: str, data: bytes) -> list[tuple[int, object]]:
+    """The file's pages as RGB images, numbered from 1. A scan or photo is one page."""
+    from PIL import Image
+    if ctype != "application/pdf":
+        return [(1, Image.open(io.BytesIO(data)).convert("RGB"))]
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(data)
+    try:
+        return [(i + 1, pdf[i].render(scale=PAGE_DPI / 72).to_pil().convert("RGB")) for i in range(len(pdf))]
+    finally:
+        pdf.close()
+
+
+def page_jpeg(im) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=PAGE_JPEG_QUALITY)
+    return buf.getvalue()
+
+
+def render_bill_pages(files: list[tuple[str, str, bytes]], ids: list[int]) -> dict[int, list[tuple[int, int, int, bytes]]]:
+    """Each file's pages as JPEGs, by bill id: (page, width, height, jpeg). A file that can't be rendered is left out and
+    logged; the reading still saves, and the app shows the bill's file without its pages."""
+    pages: dict[int, list[tuple[int, int, int, bytes]]] = {}
+    for (name, ctype, data), bill_id in zip(files, ids):
+        try:
+            rendered = render_pages(ctype, data)
+        except Exception as e:
+            log.error("  %s: pages not rendered (%s); the reading is saved without them", name, e)
+            continue
+        pages[bill_id] = [(p, im.width, im.height, page_jpeg(im)) for p, im in rendered]
+    return pages
+
+
 PENDING = """
 WITH f AS (
   SELECT plant_id, bill_month, array_agg(id ORDER BY seq) AS ids, array_agg(file_path ORDER BY seq) AS paths,
@@ -437,7 +499,8 @@ def _date(s: str | None) -> dt.date | None:
         return None
 
 
-def save(cur, plant_id: int, month: str, r: BillReading, checks: list[Check], model: str, ids: list[int], uploaded) -> str:
+def save(cur, plant_id: int, month: str, r: BillReading, checks: list[Check], model: str, ids: list[int], uploaded,
+         pages: dict | None = None) -> str:
     from psycopg.types.json import Jsonb
     status = "read" if all(c.ok for c in checks) else "needs_review"
     cm = _month_date(month)
@@ -445,7 +508,8 @@ def save(cur, plant_id: int, month: str, r: BillReading, checks: list[Check], mo
     cols = ["plant_id", "consumption_month", "oa_month", "kind", "status", "bill_no", "bill_date", *HEADER_COLS,
             "checks", "raw", "model", "source_bill_ids", "source_uploaded_at", "read_at", "corrected_by", "corrected_at"]
     params = [plant_id, cm, _month_date(r.oa_month), r.kind, status, r.bill_no, _date(r.bill_date),
-              *[vals[c] for c in HEADER_COLS], Jsonb([c.as_json() for c in checks]), Jsonb(r.model_dump()), model,
+              *[vals[c] for c in HEADER_COLS], Jsonb([c.as_json() for c in checks]),
+              Jsonb(r.model_dump()), model,
               ids, uploaded, dt.datetime.now(dt.timezone.utc), None, None]
     sets = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols[2:])
     cur.execute(f"INSERT INTO electricity_bill_reading ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
@@ -457,6 +521,11 @@ def save(cur, plant_id: int, month: str, r: BillReading, checks: list[Check], mo
         cur.execute(f"INSERT INTO electricity_bill_reading_tod (plant_id, consumption_month, tod, {', '.join(TOD_COLS)}) "
                     f"VALUES (%s, %s, %s, {', '.join(['%s'] * len(TOD_COLS))}) ON CONFLICT DO NOTHING",
                     [plant_id, cm, x.tod, *[getattr(x, c) for c in TOD_COLS]])
+    for bill_id, bill_pages in (pages or {}).items():
+        cur.execute("DELETE FROM electricity_bill_page WHERE bill_id = %s", (bill_id,))
+        for page, width, height, jpg in bill_pages:
+            cur.execute("INSERT INTO electricity_bill_page (bill_id, plant_id, page, width, height, jpeg) "
+                        "VALUES (%s, %s, %s, %s, %s, %s)", (bill_id, plant_id, page, width, height, jpg))
     return status
 
 
@@ -481,6 +550,11 @@ def recheck(plant: int | None, month: str | None) -> int:
             changed += status != old
         log.info("%s readings rechecked, %s changed status", len(rows), changed)
     return 0
+
+
+def reading_table_present(conn) -> bool:
+    """Whether the target database has the reading tables: the reader must write where the app reads (migration 020)."""
+    return bool(conn.execute("SELECT to_regclass('public.electricity_bill_reading') IS NOT NULL AS ok").fetchone()["ok"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -513,7 +587,13 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = done = 0
     with psycopg.connect(db_url, row_factory=dict_row) as conn:
+        if not reading_table_present(conn):
+            log.error("TARGET_DATABASE_URL has no electricity_bill_reading table: point it at the app's database")
+            return 2
         rows = conn.execute(PENDING, {"plant": args.plant, "month": args.month}).fetchall()
+        # End the read-only transaction, so each bill's save below commits on its own. Without this, the saves
+        # nest inside this open transaction and nothing is written until the whole run ends.
+        conn.commit()
         todo = [r for r in rows if needs_read(r, args.force)]
         log.info("%d bill months, %d to read", len(rows), len(todo))
         for row in todo:
@@ -521,7 +601,10 @@ def main(argv: list[str] | None = None) -> int:
             log.info("plant %s, %s: %s", pid, month, ", ".join(row["names"]))
             try:
                 data = ftp_fetch(ftp_url, row["paths"])
-                reading, model = read_bill(client, list(zip(row["names"], row["types"], data)))
+                files = list(zip(row["names"], row["types"], data))
+                reading, model = read_bill(client, files)
+                pages = render_bill_pages(files, row["ids"])
+                log.info("  %d bill pages rendered", sum(len(v) for v in pages.values()))
                 checks = check_reading(reading, month)
                 bad = [c for c in checks if not c.ok]
                 for c in bad:
@@ -533,7 +616,7 @@ def main(argv: list[str] | None = None) -> int:
                                       "checks": [c.as_json() for c in checks]}, indent=1, default=str))
                     continue
                 with conn.transaction(), conn.cursor() as cur:
-                    status = save(cur, pid, month, reading, checks, model, row["ids"], row["uploaded"])
+                    status = save(cur, pid, month, reading, checks, model, row["ids"], row["uploaded"], pages)
                 log.info("  saved: %s", status)
                 done += 1
             except (anthropic.APIError, RuntimeError, ValueError, *ftplib.all_errors) as e:

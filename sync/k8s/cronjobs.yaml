@@ -150,14 +150,15 @@ spec:
                 requests: { cpu: 50m, memory: 128Mi }
                 limits: { memory: 512Mi }
 ---
-# DISCOM bills (sync/bill_reader.py, tables electricity_bill_reading and electricity_bill_reading_tod): every 3 hours,
-# Claude reads each bill month whose files are new or changed since its last reading. Most runs find nothing to do.
+# DISCOM bills (sync/bill_reader.py, tables electricity_bill_reading and electricity_bill_reading_tod): every 5 minutes,
+# Claude reads each bill month whose files are new or changed since its last reading, so an upload is read within about
+# 5 minutes. Most runs find nothing to do and make no Claude call.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: ergos-view-bill-reader
 spec:
-  schedule: "41 */3 * * *"
+  schedule: "*/5 * * * *"
   timeZone: Asia/Kolkata
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600

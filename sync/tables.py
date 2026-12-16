@@ -46,6 +46,7 @@ TABLES: tuple[Table, ...] = (
     Table("market_types", "upsert", EVERY, ("id",)),
     Table("plant_gen_con_mapping", "upsert", EVERY, ("id",),
           plant_column="target_plant_id", extra_where="source_plant_id = ANY(%(plants)s)"),
+    Table("plant_market_mapping", "upsert", EVERY, ("id",), plant_column="plant_id"),
 
     # ---- slow tier (hourly): charges and tariffs -------------------------------------------
     Table("plant_open_access_charges", "upsert", SLOW, ("id",),
