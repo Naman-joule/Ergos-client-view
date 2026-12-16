@@ -79,7 +79,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
   const ob = inputs?.obligation;
   const stmtDays = ob ? ob.reportDays - ob.uploadedDays : 0;
   const sourcesNote = ob ? [
-    ob.uploadedDays ? `${ob.uploadedDays} day${ob.uploadedDays === 1 ? '' : 's'} from uploaded IEX reports` : null,
+    ob.uploadedDays ? `${ob.uploadedDays} day${ob.uploadedDays === 1 ? '' : 's'} from IEX obligation reports` : null,
     stmtDays ? `${stmtDays} from ergOS statements` : null,
     ob.missing.length ? `${ob.missing.length} from trades` : null,
   ].filter(Boolean).join(' · ') : '';
@@ -392,7 +392,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
               <div><dt>IEX cost (obligation reports)</dt><dd>{rs(sv.iexCostRs)}</dd></div>
               <div><dt>CSS · ₹{CSS_RATE} × {kwh2(sv.iexSettledKwh)} kWh</dt><dd>{rs(sv.cssRs)}</dd></div>
               <div><dt>Total IEX cost incl. CSS</dt><dd>{rs(iexCost)}</dd></div>
-              <div><dt>Obligation reports</dt><dd>{ob ? `${ob.uploadedDays} uploaded${stmtDays ? ` · ${stmtDays} ergOS` : ''}${ob.missing.length ? ` · none for ${missingDays}` : ''}` : '—'}</dd></div>
+              <div><dt>Obligation reports</dt><dd>{ob ? `${ob.uploadedDays} IEX report${ob.uploadedDays === 1 ? '' : 's'}${stmtDays ? ` · ${stmtDays} ergOS` : ''}${ob.missing.length ? ` · none for ${missingDays}` : ''}` : '—'}</dd></div>
               <div><dt>Trade days</dt><dd>{tr && tr.days ? `${tr.days} · ${formatRange(tr.from!, tr.to!)}` : '—'}</dd></div>
             </dl>
           </section>
@@ -484,7 +484,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
             </table>
           </div>
           <p className="ecv-clientnote ecv-obl-cost__note">
-            Each day is taken from its uploaded IEX Daily Obligation Report (all its markets), else from ergOS’s daily statement, where energy is the total less the charges.
+            Each day is taken from its IEX Daily Obligation Report (all its markets), else from ergOS’s daily statement, where energy is the total less the charges.
             {ob.missing.length ? ` ${missingDays} had IEX trades but neither, so ${ob.missing.length === 1 ? 'it is' : 'they are'} priced at the trades’ landed cost (${rs(missingRs)}).` : ''}
             {` CSS is ₹${CSS_RATE} per kWh on the IEX units settled for ${useMonth}: UPSLDC’s inter-state share (A) after ${STU} STU and ${WHEEL} wheeling losses.`}
           </p>

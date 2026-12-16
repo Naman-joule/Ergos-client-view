@@ -26,4 +26,5 @@ export const STATEMENT_COSTS_SQL = `
   SELECT DISTINCT ON (o.trade_date) o.trade_date::text AS d, o.iex_total_cost::float8 AS cost, o.volume_cleared_kwh::float8 AS kwh
   FROM iex_tod_daily_obligation o
   WHERE ${STATEMENT_OF_PLANT} AND o.trade_date BETWEEN $3::date AND $4::date AND coalesce(o.iex_total_cost, 0) > 0
+    AND coalesce(o.volume_cleared_kwh, 0) > 0
   ORDER BY o.trade_date, (o.plant_id IS NULL), o.id DESC`;

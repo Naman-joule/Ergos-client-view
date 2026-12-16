@@ -218,6 +218,8 @@ async function loadObligation(q: Query, plantId: number, from: string, to: strin
              o.iex_total_cost::float8 AS total
         FROM iex_tod_daily_obligation o
        WHERE ${STATEMENT_OF_PLANT} AND o.trade_date BETWEEN $3::date AND $4::date AND coalesce(o.iex_total_cost, 0) > 0
+         -- a statement day with no volume bought nothing from IEX: its charge (e.g. a fixed SLDC line) is not IEX's cost
+         AND coalesce(o.volume_cleared_kwh, 0) > 0
        ORDER BY o.trade_date, (o.plant_id IS NULL), o.id DESC`, [plantId, '', from, to]),
     q<{ d: string; kwh: number; landed: number }>(
       `SELECT to_char(b.date, 'YYYY-MM-DD') AS d, sum(coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250))::float8 AS kwh,
