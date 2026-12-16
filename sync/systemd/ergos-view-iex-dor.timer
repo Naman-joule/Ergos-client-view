@@ -1,0 +1,12 @@
+# Every hour, a few minutes past (server time). IEX publishes each day's report after delivery, so hourly is ample.
+[Unit]
+Description=ergOS client view: store IEX obligation reports, hourly
+
+[Timer]
+OnCalendar=*-*-* *:23:00
+Unit=ergos-view-iex-dor.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -58,6 +58,14 @@ interface DorDay {
     TradeDetails?: { Period: string; QtyInMW: number; RateMWh: number; AmountIn: number }[];
     TotalAmountIn?: number;
   };
+  // GDAM reports its purchases and sales separately; the sales are split by source
+  DailyTradePurchaseReport?: { TradePurchaseDetails?: { Period: string; QtyInMW: number; RateMWh: number; AmountIn: number }[] };
+  DailyTradeSellReport?: {
+    TradeSellDetails?: {
+      Period: string; HydroQtyMW?: number; WindQtyMW?: number; DREQtyMW?: number; OtherREQtyMW?: number;
+      RateMWh: number; AmountIn: number;
+    }[];
+  };
 }
 
 interface DorBody {
@@ -139,9 +147,8 @@ export async function GET(req: Request) {
     let mAllIn = 0;
     for (const d of dor) {
       const cat = d.Category ?? {};
-      const blocks = d.DailyTradeReport?.TradeDetails ?? [];
-      const dayBuy = blocks.filter((b) => b.QtyInMW > 0).reduce((a, b) => a + b.QtyInMW * BLOCK_H, 0);
-      const daySell = blocks.filter((b) => b.QtyInMW < 0).reduce((a, b) => a - b.QtyInMW * BLOCK_H, 0);
+      const blocks = tradeBlocks(d);
+      const { buy: dayBuy, sell: daySell } = tradeVolumes(d);
       const dayFunds = cat.FundsPayinPayout ?? d.DailyTradeReport?.TotalAmountIn ?? 0;
       const dayTotal = cat.Total ?? dayFunds;
       mBuy += dayBuy;
@@ -165,7 +172,7 @@ export async function GET(req: Request) {
           gst: pairs(cat.GSTDetails, GST_LABELS),
           total: round2(dayTotal),
           remarks: remarksOf(d.Remarks),
-          blocks: blocks.map((b) => ({ period: b.Period, qtyMw: b.QtyInMW, rate: b.RateMWh, amount: round2(b.AmountIn) })),
+          blocks: blocks.map((b) => ({ period: b.period, qtyMw: b.qtyMw, rate: b.rate, amount: round2(b.amount) })),
         },
       });
     }
@@ -208,6 +215,51 @@ export async function GET(req: Request) {
     totalAllIn: round2(totals.allIn),
     days,
   });
+}
+
+/** Bought and sold MWh for a day. RTM and DAM come as one list with signed quantities (sale negative); GDAM as a purchase report and a sale report, the sale split by source. A 15-minute block's MW x 0.25 = MWh. */
+function tradeVolumes(d: DorDay): { buy: number; sell: number } {
+  let buy = 0;
+  let sell = 0;
+  for (const b of d.DailyTradeReport?.TradeDetails ?? []) {
+    if (b.QtyInMW > 0) buy += b.QtyInMW * BLOCK_H;
+    else if (b.QtyInMW < 0) sell -= b.QtyInMW * BLOCK_H;
+  }
+  for (const b of d.DailyTradePurchaseReport?.TradePurchaseDetails ?? []) buy += b.QtyInMW * BLOCK_H;
+  for (const b of d.DailyTradeSellReport?.TradeSellDetails ?? []) {
+    sell += ((b.HydroQtyMW ?? 0) + (b.WindQtyMW ?? 0) + (b.DREQtyMW ?? 0) + (b.OtherREQtyMW ?? 0)) * BLOCK_H;
+  }
+  return { buy, sell };
+}
+
+interface TradeBlock { period: string; qtyMw: number; rate: number; amount: number }
+
+/** The day's 15-minute blocks for the sheet. RTM and DAM as IEX lists them; GDAM's purchase and sale merged per period, buy positive and sale negative. */
+function tradeBlocks(d: DorDay): TradeBlock[] {
+  const out = new Map<string, TradeBlock>();
+  for (const b of d.DailyTradeReport?.TradeDetails ?? []) {
+    out.set(b.Period, { period: b.Period, qtyMw: b.QtyInMW, rate: b.RateMWh, amount: b.AmountIn });
+  }
+  for (const b of d.DailyTradePurchaseReport?.TradePurchaseDetails ?? []) {
+    const cur = out.get(b.Period);
+    out.set(b.Period, {
+      period: b.Period,
+      qtyMw: (cur?.qtyMw ?? 0) + b.QtyInMW,
+      rate: cur?.rate || b.RateMWh,
+      amount: (cur?.amount ?? 0) + b.AmountIn,
+    });
+  }
+  for (const b of d.DailyTradeSellReport?.TradeSellDetails ?? []) {
+    const qty = (b.HydroQtyMW ?? 0) + (b.WindQtyMW ?? 0) + (b.DREQtyMW ?? 0) + (b.OtherREQtyMW ?? 0);
+    const cur = out.get(b.Period);
+    out.set(b.Period, {
+      period: b.Period,
+      qtyMw: (cur?.qtyMw ?? 0) - qty,
+      rate: cur?.rate || b.RateMWh,
+      amount: (cur?.amount ?? 0) + b.AmountIn,
+    });
+  }
+  return [...out.values()];
 }
 
 /**

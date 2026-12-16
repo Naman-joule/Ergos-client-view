@@ -190,19 +190,25 @@ export function obligationByMonth(q: Query, plantId: number, from: string, to: s
 }
 
 async function loadObligation(q: Query, plantId: number, from: string, to: string): Promise<Map<string, Obligation>> {
-  // IEX cost by day: uploaded IEX reports, else ergOS's statement (one per day, the plant's own before a portfolio's,
-  // as Savings and Billing pick them), else the trades' landed cost
+  // IEX cost by day: the IEX DOR (stored by sync), else the uploaded IEX reports, else ergOS's statement (one per day,
+  // the plant's own before a portfolio's, as Savings and Billing pick them), else the trades' landed cost
   const uploads = await tableExists(q, 'iex_obligation_amount');
-  const [dors, stmts, tradeDays] = await Promise.all([
-    uploads ? q<{ d: string; markets: string; kwh: number | null; energy: number; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; gst: number; total: number }>(`
+  const dorTable = await tableExists(q, 'iex_dor_day');
+  type DayRow = { d: string; markets: string; kwh: number | null; energy: number; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; gst: number; total: number };
+  // One row per delivery day, summed over the markets that day: from the IEX DOR (iex_dor_day, stored by sync/iex_dor.py)
+  // or from the uploaded reports (iex_obligation_amount). Table names are constants, never input.
+  const dayTotals = (table: 'iex_dor_day' | 'iex_obligation_amount') => q<DayRow>(`
       SELECT to_char(delivery_date, 'YYYY-MM-DD') AS d, string_agg(market, ' + ' ORDER BY market) AS markets,
              (sum(traded_mwh) * 1000)::float8 AS kwh, sum(energy_rs)::float8 AS energy, sum(ctu_rs)::float8 AS ctu,
              sum(stu_rs)::float8 AS stu, sum(distribution_rs)::float8 AS distribution,
              sum(nldc_application_rs + nldc_scheduling_rs + sldc_rs + other_rs)::float8 AS scheduling,
              sum(fees_rs)::float8 AS fees, sum(gst_rs)::float8 AS gst, sum(total_rs)::float8 AS total
-        FROM iex_obligation_amount
+        FROM ${table}
        WHERE plant_id = $1 AND delivery_date BETWEEN $2::date AND $3::date
-       GROUP BY delivery_date`, [plantId, from, to]) : Promise.resolve([]),
+       GROUP BY delivery_date`, [plantId, from, to]);
+  const [dorRows, uploadRows, stmts, tradeDays] = await Promise.all([
+    dorTable ? dayTotals('iex_dor_day') : Promise.resolve([] as DayRow[]),
+    uploads ? dayTotals('iex_obligation_amount') : Promise.resolve([] as DayRow[]),
     q<{ d: string; kwh: number | null; ctu: number; stu: number; distribution: number; scheduling: number; fees: number; igst: number; css: number; total: number }>(`
       SELECT DISTINCT ON (o.trade_date) to_char(o.trade_date, 'YYYY-MM-DD') AS d, o.volume_cleared_kwh::float8 AS kwh,
              coalesce(o.ctu_transmission_charges, 0)::float8 AS ctu, coalesce(o.stu_transmission_charges, 0)::float8 AS stu,
@@ -221,6 +227,9 @@ async function loadObligation(q: Query, plantId: number, from: string, to: strin
           AND coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250, 0) > 0
         GROUP BY 1 ORDER BY 1`, [plantId, from, to]),
   ]);
+  // the IEX DOR where it has the day, the uploaded report otherwise
+  const fromDor = new Set(dorRows.map((r) => r.d));
+  const dors = [...dorRows, ...uploadRows.filter((r) => !fromDor.has(r.d))];
   const fromReports = new Set(dors.map((r) => r.d));
   const days: RealisedInputs['obligation']['days'] = [
     ...dors.map((r) => ({ date: r.d, kwh: r.kwh ?? 0, source: 'report' as const, markets: r.markets, energy: r.energy, ctu: r.ctu, stu: r.stu,

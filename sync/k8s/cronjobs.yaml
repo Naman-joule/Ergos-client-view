@@ -181,3 +181,34 @@ spec:
               resources:
                 requests: { cpu: 50m, memory: 128Mi }
                 limits: { memory: 512Mi }
+---
+# IEX day-ahead obligation reports (sync/iex_dor.py, table iex_dor_day): every hour, the last 3 months, DAM, RTM and
+# GDAM, for every plant with one IEX portfolio. Needs IEX_DOR_LOGIN_USER_ID and IEX_DOR_BEARER_TOKEN in the secret.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ergos-view-iex-dor
+spec:
+  schedule: "23 * * * *"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+          containers:
+            - name: iex-dor
+              image: ergos-view-sync:2
+              imagePullPolicy: IfNotPresent
+              command: ["python", "iex_dor.py"]
+              envFrom: [{ secretRef: { name: ergos-view-sync } }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 256Mi }

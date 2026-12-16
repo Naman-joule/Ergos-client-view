@@ -9,8 +9,12 @@
 //   2. the plant's open-access charges row in force that day (plant_open_access_charges);
 //   3. neither: the cleared quantity and landed cost stand.
 //
+// Purchases come from the IEX DOR blocks (iex_dor_block, sync/iex_dor.py) wherever the report has a purchase for the
+// plant and day; the trade records (trading_result_block) fill the days the report does not cover. The two agree
+// day by day where both exist (Haldiram C1 and A65, Sep 2026).
+//
 // `buyRows(where)` is a FROM-able subquery with: date, block_no, cleared, kwh (delivered), landed (₹, incl. CSS),
-// mcp (₹/kWh market clearing price). `where` filters trading_result_block aliased as b.
+// mcp (₹/kWh market clearing price). `where` filters the purchase blocks aliased as b.
 export const buyRows = (where: string) => `(
   SELECT b.date, b.block_no,
          coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) AS cleared,
@@ -18,7 +22,17 @@ export const buyRows = (where: string) => `(
          coalesce(b.landed_cost, coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) * b.landed_cost_rs_per_kwh)
            + coalesce(oa.css, 0) * coalesce(b.cleared_quantity, b.cleared_quantity_mw * 250) * coalesce(oa.factor, 1) AS landed,
          CASE WHEN b.cleared_price > 100 THEN b.cleared_price / 1000 ELSE b.cleared_price END AS mcp
-  FROM trading_result_block b
+  FROM (
+    SELECT t.plant_id, t.date, t.block_no, t.portfolio_id, t.type_, t.cleared_quantity, t.cleared_quantity_mw,
+           t.landed_cost, t.landed_cost_rs_per_kwh, t.cleared_price
+    FROM trading_result_block t
+    WHERE NOT EXISTS (SELECT 1 FROM iex_dor_block d
+                      WHERE d.plant_id = t.plant_id AND d.delivery_date = t.date AND d.buy_mw > 0)
+    UNION ALL
+    SELECT d.plant_id, d.delivery_date, d.block_no, d.portfolio_id, 'BUY', NULL, d.buy_mw, d.buy_rs, NULL, d.rate_rs_mwh
+    FROM iex_dor_block d
+    WHERE d.buy_mw > 0
+  ) b
   LEFT JOIN LATERAL (
     SELECT factor, css FROM (
       (SELECT 1 AS src, (1 - coalesce(o.distribution_loss_pct, 0) / 100) * (1 - coalesce(o.ctu_loss_pct, 0) / 100)
