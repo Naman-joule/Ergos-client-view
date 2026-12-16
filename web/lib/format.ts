@@ -22,6 +22,14 @@ export function rupees(n: number, dp = 0): string {
 }
 
 /** Axis / compact labels: 950, 12.5k, 3.9 L, 1.2 Cr. */
+/** ₹ in Indian short form for axes and totals: 85 L, 1.2 Cr */
+export function shortRs(v: number): string {
+  if (v >= 1e7) return `₹${(v / 1e7).toFixed(v >= 1e8 ? 0 : 1)} Cr`;
+  if (v >= 1e5) return `₹${(v / 1e5).toFixed(v >= 1e6 ? 0 : 1)} L`;
+  if (v >= 1e3) return `₹${(v / 1e3).toFixed(0)}k`;
+  return `₹${Math.round(v)}`;
+}
+
 export function compact(n: number): string {
   if (!Number.isFinite(n)) return '—';
   const a = Math.abs(n);

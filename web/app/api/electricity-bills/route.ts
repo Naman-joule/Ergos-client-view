@@ -75,7 +75,8 @@ export async function POST(req: Request) {
     await withUserWrite(user.id, (q) => q('DELETE FROM electricity_bill WHERE id = $1', [id])).catch(() => {});
     return fail(502, 'The bill server could not store the file. Try again in a minute.');
   }
-  return json(200, { ok: true, month, type, seq });
+  // the reader runs every 5 minutes and reads a month once its files are in (sync/bill_reader.py)
+  return json(200, { ok: true, month, type, seq, read: 'queued', message: 'The bill is read within about 5 minutes.' });
 }
 
 /** DELETE /api/electricity-bills?id=<bill id>   Admins only: removes the record, then the file. */

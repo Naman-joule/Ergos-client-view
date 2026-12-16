@@ -1,13 +1,17 @@
 'use client';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { inr } from '@/lib/format';
+import { inr, shortRs } from '@/lib/format';
 
 // Billing charts: stacked cost columns by source (₹, left axis) with the average ₹/kWh as a line (right axis).
 // Months: one column per month; click opens that month's breakdown. Days: one column per day of a month.
 
 export interface CostPart { key: string; label: string; slot: string; value: number; kwh: number }
 export interface CostColumn { id: string; label: string; title: string; parts: CostPart[]; rate: number | null; demandKwh: number; href?: string; empty?: boolean;
+  /** 'bill': the DISCOM bill's costs; 'estimate': worked out from the meter, no bill read for the month yet (see BillRows) */
+  basis?: 'bill' | 'estimate';
+  /** a billed month's DISCOM bill total, ₹ (its parts are the grid energy, power exchange and solar) */
+  billRs?: number;
   /** shown in the tooltip and drawn faded: e.g. a day with incomplete meter data */
   note?: string }
 
@@ -18,13 +22,6 @@ function nice(v: number): { max: number; step: number } {
   const raw = Math.max(v, 1e-6) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
   return { max: step * Math.max(1, Math.ceil((v * 1.06) / step)), step };
-}
-/** ₹ in Indian short form for axes: 85 L, 1.2 Cr */
-export function shortRs(v: number): string {
-  if (v >= 1e7) return `₹${(v / 1e7).toFixed(v >= 1e8 ? 0 : 1)} Cr`;
-  if (v >= 1e5) return `₹${(v / 1e5).toFixed(v >= 1e6 ? 0 : 1)} L`;
-  if (v >= 1e3) return `₹${(v / 1e3).toFixed(0)}k`;
-  return `₹${Math.round(v)}`;
 }
 
 export function CostColumns({ columns, selected, aria, lineLabel = 'Average ₹/kWh', clickHint }: {

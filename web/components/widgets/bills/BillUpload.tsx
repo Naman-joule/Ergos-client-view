@@ -46,7 +46,8 @@ export function BillUpload({ plantId, plantName, defaultMonth, maxMonth, filesBy
       const body = await res.json().catch(() => ({ ok: false, error: `Server error (${res.status}).` }));
       if (body.ok) {
         setResult({ tone: 'ok', text: body.seq > 1
-          ? `Added file ${body.seq} to ${plantName}’s ${monthLabel(month)} bill.` : `Uploaded the ${monthLabel(month)} bill for ${plantName}.` });
+          ? `Added file ${body.seq} to ${plantName}’s ${monthLabel(month)} bill.` : `Uploaded the ${monthLabel(month)} bill for ${plantName}.`
+          + (body.message ? ` ${body.message}` : '') });
         setFile(null);
         router.refresh();
       } else setResult({ tone: body.exists ? 'warn' : 'bad', text: body.error ?? 'Upload failed.' });

@@ -4,7 +4,7 @@ import { Icon, type IconName } from './Icon';
 import { Sparkline } from '../charts/Sparkline';
 
 export function StatTile({ series, label, icon, date, value, unit, spark, foot, footChip }: {
-  series: SeriesKey; label: string; icon: IconName; date: string; value: string; unit?: string;
+  series: SeriesKey; label: string; icon: IconName; date: string; value: ReactNode; unit?: string;
   spark?: number[] | null; foot?: ReactNode; footChip?: ReactNode;
 }) {
   return (

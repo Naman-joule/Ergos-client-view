@@ -3298,6 +3298,74 @@ body {
   line-height: 1.55;
 }
 
+/* By ToD slot: each value is a button that opens its basis under the table */
+.ecv-basis-btn {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--ink-faint, currentColor);
+  text-underline-offset: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.ecv-basis-btn:hover,
+.ecv-basis-btn:focus-visible,
+.ecv-basis-btn[aria-pressed='true'] {
+  text-decoration-style: solid;
+  color: var(--ink);
+}
+.ecv-basis-btn:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.ecv-basis {
+  margin-top: var(--space-3);
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--glass);
+}
+.ecv-basis__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--ink);
+}
+.ecv-basis p {
+  margin: 6px 0 8px;
+  line-height: 1.55;
+}
+.ecv-basis dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 18px;
+  margin: 0;
+}
+.ecv-basis dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-bottom: 1px dashed var(--line);
+  padding-bottom: 4px;
+}
+.ecv-basis dt {
+  margin: 0;
+}
+.ecv-basis dd {
+  margin: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 /* Savings chart: the runtime prints the daily average twice (a tag at the left edge, clipped behind the
    y-axis, and a label at the right); keep the right one only */
 .ecv-sv .eg-axis--tag {
@@ -3313,6 +3381,113 @@ body {
 /* Billing day chart: a day with incomplete meter data is drawn faded, with a note in its tooltip */
 .ecv-bill__col.is-partial .ecv-hist__area {
   opacity: 0.4;
+}
+.ecv-bill__estswatch {
+  background: transparent;
+  border: 1px dashed var(--ink-muted);
+}
+
+/* Bill over time: one row per month, all on one scale. A month with no bill yet is an estimate, faded. */
+.ecv-bill-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ecv-bill-rows__row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: inherit;
+  text-decoration: none;
+}
+a.ecv-bill-rows__row:hover {
+  background: var(--fill-ghost-hover);
+}
+.ecv-bill-rows__row[aria-current='true'] {
+  background: var(--glass-strong);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.ecv-bill-rows__lab {
+  font-variant-numeric: tabular-nums;
+}
+.ecv-bill-rows__sub {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ecv-bill-rows__bar {
+  display: flex;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-neutral);
+}
+.ecv-bill-rows__bar i {
+  display: block;
+  height: 100%;
+}
+.ecv-bill-rows__bar i[data-series='iex'] { background: var(--c-iex); }
+.ecv-bill-rows__bar i[data-series='grid'] { background: var(--c-grid); }
+.ecv-bill-rows__bar i[data-series='solar'] { background: var(--c-solar); }
+.ecv-bill-rows__row.is-est .ecv-bill-rows__bar {
+  opacity: 0.4;
+}
+.ecv-bill-rows__none {
+  color: var(--text-muted);
+}
+.ecv-bill-rows__rate {
+  text-align: right;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ecv-bill-rows__tot {
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ecv-bill-rows__totsub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.ecv-bill-rows__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+}
+.ecv-bill-rows__figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ecv-bill-rows__fig {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ecv-bill-rows__fig i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.ecv-bill-rows__fig i[data-series='iex'] { background: var(--c-iex); }
+.ecv-bill-rows__fig i[data-series='grid'] { background: var(--c-grid); }
+.ecv-bill-rows__fig i[data-series='solar'] { background: var(--c-solar); }
+.ecv-bill-rows__fig b {
+  font-weight: 500;
+  color: var(--text-primary);
 }
 .ecv-hist__note {
   margin: 2px 0 6px;
@@ -4909,4 +5084,357 @@ body {
 }
 .ecv-edit .eg-btn {
   justify-self: start;
+}
+
+/* Billing page split: Realised savings + By ToD slot on the left, actual DISCOM bill on the right */
+.ecv-bill-split {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(360px, 5fr);
+  gap: var(--space-6);
+  align-items: stretch;
+}
+.ecv-bill-split__left {
+  display: grid;
+  gap: var(--space-6);
+  align-content: start;
+  min-width: 0;
+}
+.ecv-bill-split__right {
+  display: grid;
+  min-width: 0;
+}
+@media (max-width: 1180px) {
+  .ecv-bill-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ecv-billview__card {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+}
+.ecv-billview__name {
+  display: inline-block;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.ecv-billview__frame {
+  width: 100%;
+  height: 100%;
+  min-height: 620px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.ecv-billview__imgwrap {
+  width: 100%;
+  max-height: 760px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.ecv-billview__img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* The bill viewer's pages: the page image, with the printed figure marked on it when a figure is clicked */
+.ecv-billview__pages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ecv-billview__caption,
+.ecv-billview__hint {
+  margin: 0;
+  font-size: 13px;
+}
+.ecv-billview__hint {
+  color: var(--ink-muted);
+}
+.ecv-billview__page {
+  position: relative;
+}
+.ecv-billview__page img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0.5px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.ecv-billview__mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #facc15;
+  border-radius: 3px;
+  background: rgba(250, 204, 21, 0.4);
+  box-shadow: 0 0 0 1px rgba(120, 90, 0, 0.45);
+  pointer-events: none;
+}
+.ecv-billview__marks {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ecv-billview__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.ecv-billview__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: #facc15;
+  vertical-align: middle;
+}
+.ecv-billview__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ecv-billview__zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ecv-billview__scroll {
+  overflow: auto;
+  max-height: 78vh;
+  border-radius: 8px;
+}
+
+/* ---------------------------------------------------------------- IEX obligation report (billing page)
+   The month table and tiles follow the app's theme. The daily report is two sheets laid out like IEX's PDF:
+   white paper with dark ink in both themes, so it reads the same as the printed report. */
+.ecv-iex-obligation {
+  margin-top: var(--space-3);
+  min-width: 0;
+  /* the wide trade table scrolls inside the sheet and must not widen the card's grid track */
+  contain: inline-size;
+}
+.ecv-iex-obligation__panel {
+  margin-top: var(--space-3);
+}
+.ecv-iex-obligation__tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+@media (max-width: 760px) {
+  .ecv-iex-obligation__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ecv-row--picked td {
+  background: var(--surface-2);
+}
+.ecv-iex-day {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  margin-top: var(--space-4);
+  padding: 20px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow-x: auto;
+}
+.ecv-iex-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 28px 32px 22px;
+  background: #fff;
+  color: #161616;
+  border: 1px solid #cfcfcf;
+  border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 8px 20px rgba(0, 0, 0, 0.1);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.ecv-iex-page__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #161616;
+}
+.ecv-iex-page__head h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #161616;
+}
+.ecv-iex-page__head span {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #555;
+  white-space: nowrap;
+}
+.ecv-iex-page__sub-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #161616;
+}
+.ecv-iex-page__meta {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0 0 16px;
+}
+.ecv-iex-page__meta > div {
+  display: contents;
+}
+.ecv-iex-page__meta dt {
+  font-weight: 700;
+  color: #333;
+}
+.ecv-iex-page__meta dd {
+  margin: 0;
+  color: #161616;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ecv-iex-page__summary {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ecv-iex-page__summary th,
+.ecv-iex-page__summary td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #e3e3e3;
+  text-align: left;
+}
+.ecv-iex-page__summary td {
+  text-align: right;
+  white-space: nowrap;
+}
+.ecv-iex-page__summary th {
+  font-weight: 700;
+}
+.ecv-iex-page__summary .ecv-iex-page__group th {
+  padding-top: 12px;
+  border-bottom: 1px solid #161616;
+}
+.ecv-iex-page__summary td.ecv-iex-page__sub {
+  padding-left: 26px;
+  text-align: left;
+  color: #333;
+}
+.ecv-iex-page__summary .ecv-iex-page__total th,
+.ecv-iex-page__summary .ecv-iex-page__total td {
+  padding-top: 7px;
+  font-weight: 700;
+  border-top: 1.5px solid #161616;
+  border-bottom: 3px double #161616;
+}
+.ecv-iex-page__remarks {
+  margin-top: 16px;
+  font-size: 11px;
+  color: #333;
+}
+.ecv-iex-page__remarks p {
+  margin: 4px 0 0;
+}
+.ecv-iex-page__sign {
+  margin-top: 20px;
+  font-size: 11px;
+}
+.ecv-iex-page__sign p {
+  margin: 2px 0 0;
+}
+.ecv-iex-page__foot {
+  margin: 18px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid #e3e3e3;
+  font-size: 10px;
+  color: #666;
+}
+.ecv-iex-page__scroll {
+  overflow-x: auto;
+}
+.ecv-iex-trades {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.ecv-iex-trades th,
+.ecv-iex-trades td {
+  padding: 3px 6px;
+  border-bottom: 1px solid #ededed;
+  text-align: left;
+  white-space: nowrap;
+}
+.ecv-iex-trades .num {
+  text-align: right;
+}
+.ecv-iex-trades thead th {
+  font-weight: 700;
+  background: #f3f3f3;
+  border-bottom: 1.5px solid #161616;
+}
+.ecv-iex-trades th:nth-child(5),
+.ecv-iex-trades td:nth-child(5) {
+  padding-left: 14px;
+  border-left: 1.5px solid #161616;
+}
+.ecv-iex-trades__traded {
+  background: #fff1b8;
+  font-weight: 700;
+}
+.ecv-iex-trades__total th,
+.ecv-iex-trades__total td {
+  font-weight: 700;
+  background: #f3f3f3;
+  border-top: 1.5px solid #161616;
+  border-bottom: 2px double #161616;
+}
+@media (max-width: 560px) {
+  .ecv-iex-day {
+    padding: 10px;
+  }
+  .ecv-iex-page {
+    padding: 18px 14px;
+  }
+  .ecv-iex-page__meta {
+    grid-template-columns: 1fr;
+  }
+}
+@media print {
+  .ecv-iex-day {
+    padding: 0;
+    background: none;
+  }
+  .ecv-iex-page {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .ecv-iex-page + .ecv-iex-page {
+    break-before: page;
+  }
 }

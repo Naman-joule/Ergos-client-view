@@ -36,7 +36,20 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // Allow /billing to embed uploaded DISCOM bill PDFs inline on the same origin.
+      {
+        source: '/api/electricity-bills/file',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          {
+            key: 'Content-Security-Policy',
+            value: "default-src 'self'; frame-ancestors 'self'",
+          },
+        ],
+      },
+    ];
   },
 };
 
