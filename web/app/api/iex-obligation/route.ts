@@ -91,6 +91,9 @@ export interface ReportDay {
   blocks: { period: string; qtyMw: number; rate: number; amount: number }[];
 }
 
+/** Plants that get no IEX report of their own (kept in step with NO_IEX_PLANTS in sync/iex_dor.py). */
+const NO_IEX_PLANTS = new Set([9]);
+
 /**
  * GET /api/iex-obligation?plant=<plant id>&month=YYYY-MM
  * The IEX obligation reports for the plant's portfolio, for the whole month, in every market it trades (DAM, RTM, GDAM),
@@ -111,6 +114,9 @@ export async function GET(req: Request) {
   const y = Number(month[1]);
   const m = Number(month[2]);
   if (m < 1 || m > 12) return json(400, { ok: false, error: 'Bad month.' });
+
+  // Plant 9 shares portfolio N2UP0AEV0001 with plant 7, whose purchases are reported under plant 7 only (see sync/iex_dor.py).
+  if (NO_IEX_PLANTS.has(plant)) return json(404, { ok: false, error: 'IEX purchases for this plant are reported under another plant.' });
 
   const portfolios = await withUser(user.id, (q) => q<{ portfolio_id: string }>(
     'SELECT DISTINCT portfolio_id FROM plant_market_mapping WHERE plant_id = $1 AND is_active ORDER BY portfolio_id', [plant]));
