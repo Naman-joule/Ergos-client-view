@@ -12,6 +12,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Agree, SlotTable } from './SlotTable';
 import { BillFigureValue } from './BillHighlight';
 import { IexObligation } from './IexObligation';
+import { MonthCalendar } from './MonthCalendar';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthLabel = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -35,15 +36,8 @@ export function DiscomBill({ bill, plantId, plantName, params, filesHref, isAdmi
   const st = STATUS[r.status] ?? STATUS.read!;
   const oa = r.oa_month ? monthLabel(r.oa_month) : 'the month before';
   const picker = bill.months.length > 1 ? (
-    <form method="get" action="/billing#discom-bill" className="eg-seg eg-seg--sm" role="group" aria-label="Consumption month">
-      {Object.entries(params).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
-      {[...bill.months].slice(0, 8).reverse().map((m) => (
-        <button key={m.month} type="submit" name="bill" value={m.month} aria-pressed={m.month === r.consumption_month}
-          title={m.basis === 'estimate' ? 'Estimated — no DISCOM bill yet' : m.status === 'needs_review' ? 'Needs review' : undefined}>
-          {monthLabel(m.month)}{m.basis === 'estimate' ? ' (est.)' : m.status === 'needs_review' ? ' ·!' : ''}
-        </button>
-      ))}
-    </form>
+    <MonthCalendar name="bill" value={r.consumption_month} label="Consumption month" params={params}
+      options={bill.months.map((m) => ({ month: m.month, estimated: m.basis === 'estimate', review: m.status === 'needs_review' }))} />
   ) : undefined;
   const sub = isEst ? (
     <>

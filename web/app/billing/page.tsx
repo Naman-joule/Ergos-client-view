@@ -17,6 +17,8 @@ import { Icon } from '@/components/ui/Icon';
 import { BillViewer } from '@/components/widgets/billing/BillViewer';
 import { BillHighlightProvider } from '@/components/widgets/billing/BillHighlight';
 import { DiscomBill } from '@/components/widgets/billing/DiscomBill';
+import { MonthChain } from '@/components/widgets/savings/MonthChain';
+import { addMonths } from '@/lib/bill-month';
 import { billStore } from '@/lib/electricity-bill-ftp';
 import { loadBillFiles, loadBillPages, loadDiscomBill } from '@/lib/queries/bill-reading';
 import { saveBillReading } from './actions';
@@ -58,6 +60,11 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     );
   }
   const { sel, loaded } = view;
+  // the three months the bill ties together: the OA month (the power drawn), the consumption month it bills, and the
+  // month the DISCOM issues it, the same chain the savings page shows
+  const consumptionMonth = view.discom?.reading.consumption_month ?? view.billFiles.month;
+  const oaMonth = view.discom?.reading.oa_month ?? (consumptionMonth ? addMonths(consumptionMonth, -1) : null);
+  const billingMonth = consumptionMonth ? addMonths(consumptionMonth, 1) : null;
   const isAdmin = user.permissions.has('admin_access');
   const filesHref = href('/reports/bills', { client: sel.client.client_id, plant: sel.plant.plant_id });
   const discomParams = { client: sel.client.client_id, plant: sel.plant.plant_id, ...(isYm(sp.month) ? { month: sp.month } : {}) };
@@ -87,6 +94,13 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <>
           <WidgetCell span="full" type="billing.discom">
             <BillHighlightProvider figures={view.discom?.reading.figures ?? []} pages={view.billPages}>
+            {consumptionMonth && oaMonth && billingMonth ? (
+              <MonthChain plain steps={[
+                { kicker: 'OA month', month: monthLabel(oaMonth), note: 'IEX and solar drawn from the OA account' },
+                { kicker: 'Consumption month', month: monthLabel(consumptionMonth), note: 'The power the bill settles' },
+                { kicker: 'Billing month', month: monthLabel(billingMonth), note: 'DISCOM bill issued' },
+              ]} />
+            ) : null}
             <div id="discom-bill" className="ecv-bill-split">
               <div className="ecv-bill-split__left">
                 {view.discom ? (

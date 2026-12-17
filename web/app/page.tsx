@@ -12,11 +12,8 @@ import { loadRealisedInputs } from '@/lib/queries/realised';
 import {
   loadExcessHistory, loadOaBuckets, loadSettlement, plantOaSources, type ExcessBill, type OaBucketsData,
 } from '@/lib/queries/settlement';
-import { MAX_RANGE_DAYS, dataRange, parsePlantIds } from '@/lib/queries/plant-days';
-import { MAX_BLOCK_MONTHS, billMonths } from '@/lib/queries/plant-tod';
-import { PlantPicker } from '@/components/widgets/overview/PlantPicker';
+import { ConsumptionSettlementCard } from '@/components/widgets/reports/ConsumptionSettlementCard';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
-import { PlantData, PlantDataLoading } from './PlantData';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
 import { currentBlock, istToday } from '@/lib/time';
@@ -73,7 +70,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     // OA buckets for this month, from the settlement already read (also feeds the tiles)
     const nowBuckets: OaBucketsData | null = canEnergy && now ? await loadOaBuckets(q, plantId, current, {
       account: now.account, demandByBlock: now.demandByBlock,
-      withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null }) : null;
+      withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null
+    }) : null;
     // which OA sources the plant has (IEX, solar, or both): the buckets draw only those
     const oaSrc = canEnergy ? await plantOaSources(q, plantId) : null;
     const iexRate = now?.iex?.rate ?? null;
@@ -106,18 +104,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     ? withUser(user.id, (q) => loadExcessHistory(q, sel.plant.plant_id)) : Promise.resolve([]);
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
   const billLabel = monthLabel(current);
-  // ---- plant data: the picked plants (default: this one) and dates (default: this month so far)
-  const asked = parsePlantIds(sp.dp).filter((id) => view.scope.plants.some((p) => p.plant_id === id));
-  const dataPlants = asked.length ? asked : [sel.plant.plant_id];
-  const range = dataRange(sp.dfrom, sp.dto, today);
-  const exportHref = href('/api/export/plant-data', { plants: dataPlants.join(','), from: range.from, to: range.to });
-  const exportBills = billMonths(range.from, range.to);
-  const blocksFit = dataPlants.length * exportBills.length <= MAX_BLOCK_MONTHS;
-  const exportSpan = exportBills.length === 1 ? `the ${monthLabel(exportBills[0]!)} bill` : `the ${monthLabel(exportBills[0]!)} to ${monthLabel(exportBills[exportBills.length - 1]!)} bills`;
-  const pickerPlants = view.scope.plants.map((p) => ({
-    id: p.plant_id, name: p.name ?? `Plant ${p.plant_id}`, clientId: p.client_id!,
-    client: view.scope.clients.find((c) => c.client_id === p.client_id)?.name ?? '',
-  }));
+  // pick the day in the current month if the user came here for it, else the whole current month on ToD settlement
   const settleHref = (b?: string) => href('/energy', { ...base, view: 'settlement', bill: b && b !== current ? b : null });
   const savingsHref = (b?: string) => href('/savings', { ...base, bill: b ?? null });
 
@@ -140,25 +127,32 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const items: Item[] = [];          // this month's: before the past bills' items
   const later: Item[] = [];          // data and account notices: after them
   if (t && !noMeter && excessIexKwh > EPS) {
-    items.push({ tone: 'warning', icon: 'exchange', title: `Excess IEX on the ${billLabel} bill so far`,
+    items.push({
+      tone: 'warning', icon: 'exchange', title: `Excess IEX on the ${billLabel} bill so far`,
       body: `${kwh(excessIexKwh)} kWh${excessIexRs != null ? ` (${rupees(excessIexRs)})` : ''} settled beyond consumption. Provisional until the month ends.`,
-      href: settleHref(), cta: 'See by ToD window' });
+      href: settleHref(), cta: 'See by ToD window'
+    });
   }
   const billItems = (bills: ExcessBill[]): Item[] => bills.filter((h) => !h.partial && h.excessIexKwh > EPS).slice(0, 2).map((b) => ({
     tone: 'warning', icon: 'receipt', title: `${monthLabel(b.bill)} bill had excess IEX`,
     body: `${kwh(b.excessIexKwh)} kWh${b.excessIexRs != null ? ` (${rupees(b.excessIexRs)})` : ''} in ${b.slots.map((s) => SLOT[s] ?? s).join(', ')}.`,
-    href: settleHref(b.bill), cta: 'Open bill' }));
+    href: settleHref(b.bill), cta: 'Open bill'
+  }));
   const lastOa = addMonths(current, -1);
   if (canEnergy && view.latestAccount !== lastOa) {
-    later.push({ tone: 'default', icon: 'clock', title: `${monthLabel(lastOa)} energy account not loaded yet`,
+    later.push({
+      tone: 'default', icon: 'clock', title: `${monthLabel(lastOa)} energy account not loaded yet`,
       body: `UPSLDC’s account for ${monthLabel(lastOa)} settles the ${billLabel} bill. Figures for it appear once Joulewise loads it.`,
-      href: settleHref(), cta: 'View settlement' });
+      href: settleHref(), cta: 'View settlement'
+    });
   }
   if (dataTo) {
     const age = (Date.now() - Date.parse(`${dataTo.replace(' ', 'T')}:00+05:30`)) / 3_600_000;
-    if (age > 26) later.push({ tone: 'default', icon: 'gauge', title: 'Meter data is behind',
+    if (age > 26) later.push({
+      tone: 'default', icon: 'gauge', title: 'Meter data is behind',
       body: `The latest reading is from ${dayMon(dataTo)}, ${dataTo.slice(11)} IST. The plant’s logger may upload once a day.`,
-      href: href('/energy', base), cta: 'Open Energy' });
+      href: href('/energy', base), cta: 'Open Energy'
+    });
   }
 
   const scopeBar = (
@@ -231,37 +225,23 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         </Suspense>
       </div>
 
-      {canEnergy ? (
+      {/* {canEnergy ? (
         <Suspense fallback={<Card title="Recent bills" sub={`${sel.plant.name} · loading…`}><div className="ecv-sx-loading" aria-busy="true" aria-label="Loading bills"><span /><span /><span /></div></Card>}>
           <RecentBills history={history} plant={sel.plant.name} settleHref={settleHref} />
         </Suspense>
-      ) : null}
+      ) : null} */}
 
       {canEnergy ? (
         <section id="plant-data" className="ecv-pd-anchor">
-          <Card title="Consumption and settlement data"
-            sub="Pick plants and dates. Consumption is metered; IEX and solar are the OA month’s settled units spread evenly over the bill month’s days; grid after settlement and excess are the netting in the bill’s ToD windows shared over the days, so whole months add up to the bill.">
-            <form className="ecv-pd__filters" method="get" action="/#plant-data">
-              <input type="hidden" name="client" value={sel.client.client_id} />
-              <input type="hidden" name="plant" value={sel.plant.plant_id} />
-              <div className="ecv-pd__field"><span>Plants</span><PlantPicker plants={pickerPlants} selected={dataPlants} /></div>
-              <label className="ecv-pd__field"><span>From</span>
-                <input type="date" className="eg-input" name="dfrom" defaultValue={range.from} max={today} required /></label>
-              <label className="ecv-pd__field"><span>To</span>
-                <input type="date" className="eg-input" name="dto" defaultValue={range.to} max={today} required /></label>
-              <button type="submit" className="eg-btn eg-btn--sm">Show</button>
-              {range.clamped ? <small className="eg-muted">Adjusted to {MAX_RANGE_DAYS} days at most, up to today.</small> : null}
-            </form>
-            <div className="ecv-pd__dl" role="group" aria-label="Download Excel">
-              <div className="ecv-pd__dl-btns">
-                <a className="eg-btn eg-btn--sm eg-btn--primary" href={exportHref} download><Icon name="download" size={14} />Download Excel</a>
-              </div>
-              <small className="eg-muted">One workbook{dataPlants.length > 1 ? ': a summary of all plants, then each plant’s own sheets' : ''} for ToD settlement{blocksFit ? ', daily figures and 15-minute blocks' : ' and daily figures'}. ToD settlement{blocksFit ? ' and 15-minute blocks cover' : ' covers'} {exportSpan} in full, with {exportBills.length === 1 ? `${monthLabel(addMonths(exportBills[0]!, -1))} as the OA month` : 'the month before each as its OA month'}; daily covers the dates above. OA power is settled by ToD window only{blocksFit ? '; the 15-minute sheets show IEX, solar and consumption as recorded' : ''}.{blocksFit ? null : <b> 15-minute sheets are left out of a selection this large ({dataPlants.length} plants × {exportBills.length} bills). To include them, pick fewer plants or a shorter range, up to {MAX_BLOCK_MONTHS} plants × bills.</b>}</small>
-            </div>
-            <Suspense key={`${dataPlants.join(',')}|${range.from}|${range.to}`} fallback={<PlantDataLoading />}>
-              <PlantData userId={user.id} plantIds={dataPlants} from={range.from} to={range.to} />
-            </Suspense>
-          </Card>
+          <ConsumptionSettlementCard
+            userId={user.id}
+            scope={view.scope}
+            clientId={sel.client.client_id}
+            plantId={sel.plant.plant_id}
+            sp={sp}
+            today={today}
+            actionHref="/#plant-data"
+          />
         </section>
       ) : null}
     </Shell>
@@ -294,33 +274,33 @@ async function AttentionWithBills({ lead, later, history, billItems }: {
   return <Attention items={[...lead, ...billItems(await history), ...later]} />;
 }
 
-async function RecentBills({ history, plant, settleHref }: { history: Promise<ExcessBill[]>; plant: string; settleHref: (b?: string) => string }) {
-  const bills = await history;
-  if (!bills.length) return null;
-  return (
-    <Card title="Recent bills" sub={`${plant} · each bill settles the previous month’s OA power · MWh`}
-          actions={<Link className="eg-btn eg-btn--sm" href={settleHref()}>All bills<Icon name="arrow-right" size={14} /></Link>}>
-          <div className="ecv-table-wrap">
-            <table className="ecv-table">
-              <thead>
-                <tr><th>Bill</th><th>OA month</th><th className="num">Consumption</th><th className="num">Settled</th><th className="num">Excess IEX</th><th>Status</th></tr>
-              </thead>
-              <tbody>
-                {bills.slice(0, 6).map((b) => (
-                  <tr key={b.bill}>
-                    <td className="nowrap"><Link className="ecv-link" href={settleHref(b.bill)}>{monthLabel(b.bill)}</Link></td>
-                    <td className="nowrap">{monthLabel(b.oaMonth)}</td>
-                    <td className="num">{b.daysWithData ? mwh(b.consumptionKwh) : '—'}</td>
-                    <td className="num">{mwh(b.settledKwh)}</td>
-                    <td className="num">{b.excessIexKwh > EPS ? <Chip tone="warning">{mwh(b.excessIexKwh)}{b.excessIexRs != null ? ` · ${rupees(b.excessIexRs)}` : ''}</Chip> : '—'}</td>
-                    <td className="nowrap">{b.partial
-                      ? <Chip tone="warning">Provisional{b.daysTo ? ` · to ${dayMon(b.daysTo)}` : ''}</Chip>
-                      : <Chip tone="accent">Final</Chip>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-  );
-}
+// async function RecentBills({ history, plant, settleHref }: { history: Promise<ExcessBill[]>; plant: string; settleHref: (b?: string) => string }) {
+//   const bills = await history;
+//   if (!bills.length) return null;
+//   return (
+//     <Card title="Recent bills" sub={`${plant} · each bill settles the previous month’s OA power · MWh`}
+//           actions={<Link className="eg-btn eg-btn--sm" href={settleHref()}>All bills<Icon name="arrow-right" size={14} /></Link>}>
+//           <div className="ecv-table-wrap">
+//             <table className="ecv-table">
+//               <thead>
+//                 <tr><th>Bill</th><th>OA month</th><th className="num">Consumption</th><th className="num">Settled</th><th className="num">Excess IEX</th><th>Status</th></tr>
+//               </thead>
+//               <tbody>
+//                 {bills.slice(0, 6).map((b) => (
+//                   <tr key={b.bill}>
+//                     <td className="nowrap"><Link className="ecv-link" href={settleHref(b.bill)}>{monthLabel(b.bill)}</Link></td>
+//                     <td className="nowrap">{monthLabel(b.oaMonth)}</td>
+//                     <td className="num">{b.daysWithData ? mwh(b.consumptionKwh) : '—'}</td>
+//                     <td className="num">{mwh(b.settledKwh)}</td>
+//                     <td className="num">{b.excessIexKwh > EPS ? <Chip tone="warning">{mwh(b.excessIexKwh)}{b.excessIexRs != null ? ` · ${rupees(b.excessIexRs)}` : ''}</Chip> : '—'}</td>
+//                     <td className="nowrap">{b.partial
+//                       ? <Chip tone="warning">Provisional{b.daysTo ? ` · to ${dayMon(b.daysTo)}` : ''}</Chip>
+//                       : <Chip tone="accent">Final</Chip>}</td>
+//                   </tr>
+//                 ))}
+//               </tbody>
+//             </table>
+//           </div>
+//         </Card>
+//   );
+// }

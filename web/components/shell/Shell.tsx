@@ -11,11 +11,12 @@ import type { SessionUser } from '@/lib/auth';
 import { ago, timeState } from '@/lib/time-state';
 import { isInternal } from '@/lib/audience';
 
-export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'prices' | 'reports' | 'load' | 'bills' | 'account';
+export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account';
 /** Page titles: a lead and one word in accent, as Harmony's screen headlines do. */
 const TITLES: Record<Page, [string, string]> = {
   overview: ['Plant', 'overview'], energy: ['Your', 'energy'], savings: ['Your', 'savings'], billing: ['Billing and', 'costing'],
-  prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
+  prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'],
+  settlement: ['Consumption and', 'settlement'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
 };
 /** The Energy hub's views the sidebar lists; `energy` on a page says which one is showing. */
 export type EnergyView = 'day' | 'last7' | 'mtd' | 'custom' | 'settlement';
@@ -62,6 +63,7 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
   // Reports: a group with its own pages, each behind its own permission
   const reports = [
     { page: 'load' as Page, href: '/reports/plant-load', label: 'Plant load', show: canEnergy },
+    { page: 'settlement' as Page, href: '/reports/consumption-settlement', label: 'Consumption & settlement', show: canEnergy },
     { page: 'reports' as Page, href: '/market/reports', label: 'IEX obligation', show: user.permissions.has('view_iex') },
     { page: 'bills' as Page, href: '/reports/bills', label: 'Electricity bills', show: user.permissions.has('view_billing') },
   ].filter((r) => r.show);

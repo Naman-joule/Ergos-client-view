@@ -3119,6 +3119,36 @@ body {
 .ecv-error__ref code {
   font-family: var(--font-mono, monospace);
 }
+/* the billing page's month dropdown: a button that opens a calendar of the months with bill data */
+.ecv-mcal { position: relative; display: inline-block; }
+.ecv-mcal__btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1, #fff);
+  color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.ecv-mcal__btn[aria-expanded="true"] { border-color: var(--accent); }
+.ecv-mcal__panel {
+  position: fixed; z-index: 60; padding: 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1, #fff);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.14);
+}
+.ecv-mcal__year { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
+.ecv-mcal__nav {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--ink); cursor: pointer;
+}
+.ecv-mcal__nav:disabled { opacity: 0.3; cursor: default; }
+.ecv-mcal__nav:not(:disabled):hover { background: var(--line); }
+.ecv-mcal__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ecv-mcal__grid button {
+  padding: 8px 0; border: 1px solid var(--line); border-radius: 6px; background: transparent;
+  color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;
+}
+.ecv-mcal__grid button:not(:disabled):hover { border-color: var(--accent); }
+.ecv-mcal__grid button:disabled { opacity: 0.35; cursor: default; }
+.ecv-mcal__grid button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ecv-mcal__grid .ecv-mcal__est { font-style: italic; }
+.ecv-mcal__legend { margin: 8px 0 0; font-size: 11px; color: var(--ink-muted); }
 .ecv-monthsel {
   appearance: none;
   -webkit-appearance: none;
@@ -4195,12 +4225,16 @@ a.ecv-bill-rows__row:hover {
   --bk-case: color-mix(in srgb, var(--ink-muted) 30%, var(--surface-1, #fff));
   --bk-bg: var(--surface-1, #fff);
   display: grid;
+  /* one column the width of the card: a wide table scrolls inside its wrapper instead of stretching the card */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin-top: var(--space-2);
 }
 /* columns: a gutter for the axis, then one per window, the same in every row so bucket, pipe and bar line up */
-.ecv-ov-bk { container: oabk / inline-size; }
-.ecv-ov-bk__row, .ecv-ov-bk__plot { --gutter: 72px; }
+.ecv-ov-bk { container: oabk / inline-size; min-width: 0; }
+.ecv-ov-bk__stage { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.ecv-ov-bk__stage-in { display: grid; gap: var(--space-4); min-width: 0; }
+.ecv-ov-bk__row, .ecv-ov-bk__plot, .ecv-ov-bk__sum { --gutter: 72px; min-width: 0; }
 .ecv-ov-bk__row {
   display: grid;
   grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
@@ -4213,6 +4247,7 @@ a.ecv-bill-rows__row:hover {
   align-content: start;
   text-align: center;
   min-width: 0;
+  padding: 0 4px;
   font-size: 11px;
   line-height: 1.3;
   color: var(--ink-muted);
@@ -4330,12 +4365,12 @@ a.ecv-bill-rows__row:hover {
   width: min(calc(100% - 10px), 132px); height: 0; border-top: 2px dotted var(--ink); pointer-events: none;
 }
 .ecv-ov-bk__xaxis { margin-top: 2px; }
-.ecv-ov-bk__xt { text-align: center; font: 500 11px/1.35 var(--font-sans); color: var(--ink-muted); }
+.ecv-ov-bk__xt { text-align: center; padding: 0 4px; font: 500 11px/1.35 var(--font-sans); color: var(--ink-muted); }
 .ecv-ov-bk__xt b { display: block; font-weight: 600; color: var(--ink); }
-.ecv-ov-bk__remain { margin: 2px 0 0; display: grid; gap: 0; width: min(100%, 132px); align-content: start; }
+.ecv-ov-bk__remain { margin: 2px 0 0; display: grid; gap: 0; width: min(100%, 158px); align-content: start; }
 .ecv-ov-bk__remain div { display: flex; justify-content: space-between; gap: 6px; }
 .ecv-ov-bk__remain dt { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.ecv-ov-bk__remain dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__remain dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ecv-ov-bk__l--grid { background: var(--c-grid); }
 /* a gap between the parts of a bar, so green and yellow don't rely on hue alone */
 .ecv-ov-bk__bar .ecv-ov-bk__l + .ecv-ov-bk__l { box-shadow: inset 0 -2px 0 var(--bk-bg); }
@@ -4392,27 +4427,34 @@ a.ecv-bill-rows__row:hover {
 }
 .ecv-ov-bk__cap dl div { display: flex; justify-content: space-between; gap: 8px; }
 .ecv-ov-bk__cap dt { color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px; }
-.ecv-ov-bk__cap dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__cap dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a line between each window's consumption, so the four read as separate columns */
+.ecv-ov-bk__row .ecv-ov-bk__cap + .ecv-ov-bk__cap { border-left: 1px solid var(--line); }
 .ecv-ov-bk__dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+/* the summary sits under the same window columns as the rows above, its table centred across them */
 .ecv-ov-bk__sum {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px) var(--space-6);
+  justify-content: center;
+  gap: var(--space-2, 8px);
+  margin-left: var(--gutter);
   padding-top: var(--space-2, 8px);
   border-top: 1px solid var(--line);
   font-size: 13px;
   color: var(--ink-muted);
+  text-align: center;
 }
+.ecv-ov-bk__sum .ecv-table-wrap { width: 100%; }
 .ecv-ov-bk__sum p { margin: 0; line-height: 1.4; }
-.ecv-ov-bk__tie { border-collapse: collapse; flex: 0 1 460px; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__tie { border-collapse: collapse; width: min(100%, 460px); margin: 0 auto; font-variant-numeric: tabular-nums; }
 .ecv-ov-bk__tie th, .ecv-ov-bk__tie td { padding: 1px 0 1px 10px; text-align: right; font-weight: 400; }
 .ecv-ov-bk__tie th:first-child { padding-left: 0; text-align: left; white-space: nowrap; }
 .ecv-ov-bk__tie td { color: var(--ink); }
 .ecv-ov-bk__tie .ecv-ov-bk__dot { margin-right: 6px; }
 .ecv-ov-bk__tie tfoot th, .ecv-ov-bk__tie tfoot td { border-top: 1px solid var(--line); font-weight: 600; color: var(--ink); }
 .ecv-ov-bk__sum b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecv-ov-bk__figures { min-width: 0; }
 .ecv-ov-bk__figures summary { cursor: pointer; font-size: 13px; }
 .ecv-ov-bk__figures .ecv-table-wrap { margin-top: var(--space-2); }
 .ecv-ov-bk__note { font-size: 12px; margin: var(--space-2) 0 0; }
@@ -4429,9 +4471,9 @@ a.ecv-bill-rows__row:hover {
   display: grid;
   gap: var(--space-2);
 }
-.ecv-ov-tl__head { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--ink-muted); }
+.ecv-ov-tl__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--ink-muted); }
 .ecv-ov-tl__head > b { color: var(--ink); font-weight: 600; min-width: 9ch; font-variant-numeric: tabular-nums; }
-.ecv-ov-tl__oa { font-variant-numeric: tabular-nums; }
+.ecv-ov-tl__oa { font-variant-numeric: tabular-nums; min-width: 0; flex: 1 1 180px; }
 .ecv-ov-tl__head .eg-btn { min-width: 32px; justify-content: center; }
 .ecv-ov-tl__head .eg-btn:disabled { opacity: 0.4; cursor: default; }
 .ecv-ov-tl__track { position: relative; padding-bottom: 16px; }
@@ -4507,25 +4549,37 @@ a.ecv-bill-rows__row:hover {
   .ecv-ov-bk__l, .ecv-ov-bk__pipe, .ecv-ov-bk__pipe i { transition: none; }
 }
 /* by the card's own width, not the screen's */
-@container oabk (max-width: 640px) {
-  .ecv-ov-bk__cap dl { display: none; }
-  .ecv-ov-bk__remain div { display: grid; justify-items: center; gap: 0; }
+@container oabk (max-width: 780px) {
+  .ecv-ov-bk__row, .ecv-ov-bk__plot, .ecv-ov-bk__sum { --gutter: 56px; }
+  .ecv-ov-bk__chip, .ecv-ov-bk__segval { font-size: 10.5px; }
+  .ecv-ov-bk__remain { font-size: 10.5px; }
 }
-@container oabk (max-width: 480px) {
-  .ecv-ov-bk__row, .ecv-ov-bk__plot { --gutter: 34px; }
-  .ecv-ov-bk__head > b, .ecv-ov-bk__cap > b { font-size: 10.5px; }
-  .ecv-ov-bk__head { font-size: 11px; }
-  .ecv-ov-bk__axis { font-size: 10px; }
-  .ecv-ov-bk__axis--bucket, .ecv-ov-bk__axis--graph b { display: none; }
-  .ecv-ov-bk__l--grid em { display: none; }
-  .ecv-ov-bk__cap { padding: 0 2px; }
-  .ecv-ov-bk__chip { padding: 2px 3px; font-size: 10px; }
-  .ecv-ov-bk__chip span { display: none; }
-  .ecv-ov-bk__remain { font-size: 10px; }
-  .ecv-ov-bk__remain dt { gap: 3px; }
-  .ecv-ov-bk__remain dd { font-size: 11px; }
-  .ecv-ov-bk__cover { font-size: 11px; }
-  .ecv-ov-bk__cover b { font-size: 15px; display: block; }
+@container oabk (max-width: 640px) {
+  .ecv-ov-bk__stage-in {
+    --gutter: 48px;
+    min-width: calc(var(--gutter) + var(--n, 4) * 136px);
+    padding-bottom: var(--space-2);
+  }
+  .ecv-ov-bk__stage-in .ecv-ov-bk__row,
+  .ecv-ov-bk__stage-in .ecv-ov-bk__plot { --gutter: 48px; }
+  .ecv-ov-bk__axis { font-size: 10px; line-height: 1.25; max-width: 44px; }
+  .ecv-ov-bk__row--caps {
+    margin-left: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  .ecv-ov-bk__row--caps .ecv-ov-bk__cap {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: var(--space-2) var(--space-3);
+  }
+  .ecv-ov-bk__row--caps .ecv-ov-bk__cap + .ecv-ov-bk__cap { border-left: 1px solid var(--line); }
+  .ecv-ov-bk__sum { margin-left: 0; }
+}
+@container oabk (max-width: 420px) {
+  .ecv-ov-bk__row--caps { grid-template-columns: minmax(0, 1fr); }
+  .ecv-ov-bk__head > b, .ecv-ov-bk__cap > b { font-size: 12px; }
+  .ecv-ov-bk__cover b { font-size: 16px; }
 }
 /* attention list */
 .ecv-ov-attn {
