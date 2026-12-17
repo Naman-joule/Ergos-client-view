@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { BillFigure, BillFile } from '@/lib/queries/bill-reading';
+import type { AuditRow } from '@/lib/bill-audit';
+import { auditSummary } from '@/lib/bill-audit';
+import { inr } from '@/lib/format';
 import { Card } from '@/components/ui/Card';
 import { Empty } from '@/components/ui/Empty';
 import { Icon } from '@/components/ui/Icon';
@@ -29,7 +32,7 @@ export function BillViewer({
   ftpReady: boolean;
   isAdmin: boolean;
 }) {
-  const { figures, pages, selected, clear } = useBillHighlight();
+  const { figures, pages, selected, clear, audit, auditOn, toggleAudit } = useBillHighlight();
   const [idx, setIdx] = useState(0);
   const [pg, setPg] = useState(1);
   const [zoomAt, setZoomAt] = useState(FIT);
@@ -63,6 +66,12 @@ export function BillViewer({
 
   const actions = (
     <>
+      {audit.length ? (
+        <button type="button" className="eg-btn eg-btn--sm" aria-pressed={auditOn} onClick={toggleAudit}
+          aria-label="Audit the bill: match its figures against the app's bill">
+          {auditOn ? 'Hide audit' : 'Audit'}
+        </button>
+      ) : null}
       {files.length > 1 ? (
         <div className="eg-seg eg-seg--sm" role="group" aria-label="Bill files">
           {files.map((f, i) => (
@@ -110,6 +119,7 @@ export function BillViewer({
     <Card title="Actual DISCOM bill" sub={sub} actions={actions} className="ecv-billview__card">
       {active && page ? (
         <div className="ecv-billview__pages">
+          {auditOn ? <AuditPanel audit={audit} /> : null}
           {marked.length === 0 ? (
             <p className="ecv-billview__hint">
               Click a figure in Realised savings or By ToD slot to see where it is printed on the bill. Click more to mark them all.
@@ -174,6 +184,19 @@ export function BillViewer({
                   }}
                 />
               ) : null))}
+              {auditOn ? audit.map((a) => {
+                const fig = figures.find((f) => f.key === a.key) ?? null;
+                if (a.status === 'unchecked' || !fig || !onThisPage(fig)) return null;
+                return (
+                  <div
+                    key={`audit:${a.key}`}
+                    className={`ecv-billview__mark ecv-billview__mark--${a.status}`}
+                    aria-hidden
+                    title={`${a.label}: ${a.status === 'match' ? 'matches' : 'does not match'} the app`}
+                    style={{ left: `${fig.x * 100}%`, top: `${fig.y * 100}%`, width: `${fig.w * 100}%`, height: `${fig.h * 100}%` }}
+                  />
+                );
+              }) : null}
             </div>
           </div>
         </div>
@@ -203,5 +226,60 @@ export function BillViewer({
         </div>
       )}
     </Card>
+  );
+}
+
+const AUDIT_ORDER = { mismatch: 0, match: 1, unchecked: 2 } as const;
+const AUDIT_TEXT = { mismatch: 'Does not match', match: 'Matches', unchecked: 'Not checked' } as const;
+
+/**
+ * The audit, kept short: the figures that don't match show at once; the full list of checked figures and the
+ * unchecked ones sit behind toggles, so the bill stays in view.
+ */
+function AuditPanel({ audit }: { audit: AuditRow[] }) {
+  const s = auditSummary(audit);
+  const fmt = (r: AuditRow, v: number | null) => (v == null ? '—' : r.unit === 'rate' ? v.toFixed(2) : inr(v, r.unit === 'kvah' ? 3 : 2));
+  const sorted = [...audit].sort((a, b) => AUDIT_ORDER[a.status] - AUDIT_ORDER[b.status]);
+  const checked = sorted.filter((r) => r.status !== 'unchecked');
+  const mismatches = checked.filter((r) => r.status === 'mismatch');
+  const unchecked = sorted.filter((r) => r.status === 'unchecked');
+  const table = (rows: AuditRow[]) => (
+    <div className="ecv-table-wrap ecv-audit__scroll">
+      <table className="ecv-table ecv-table--compact ecv-audit__table">
+        <thead><tr><th>Figure</th><th className="num">Printed</th><th className="num">App</th><th>Result</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className={`ecv-audit__row ecv-audit__row--${r.status}`} title={r.note}>
+              <td className="ecv-audit__figure">
+                <span>{r.label}</span>
+                {r.status === 'mismatch' ? <small>{r.note}</small> : null}
+              </td>
+              <td className="num ecv-audit__num">{fmt(r, r.printed)}</td>
+              <td className="num ecv-audit__num">{fmt(r, r.app)}</td>
+              <td><span className={`ecv-audit__res ecv-audit__res--${r.status}`}>{AUDIT_TEXT[r.status]}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  return (
+    <div className="ecv-audit">
+      <p className="ecv-audit__sum">
+        <b>{s.checked}</b> figures checked against the app: <b>{s.matched}</b> match{s.mismatched ? <>, <b className="ecv-audit__bad">{s.mismatched} do not</b></> : null}.
+        Marks on the bill: green matches, red doesn’t match.
+      </p>
+      {mismatches.length ? table(mismatches) : <p className="ecv-audit__ok">Every checked figure matches the app.</p>}
+      <details className="ecv-audit__more">
+        <summary>All {checked.length} checked figures</summary>
+        {table(checked)}
+      </details>
+      {unchecked.length ? (
+        <details className="ecv-audit__more">
+          <summary>{unchecked.length} figures not checked</summary>
+          <ul>{unchecked.map((r) => <li key={r.key}><b>{r.label}</b>: {r.note}</li>)}</ul>
+        </details>
+      ) : null}
+    </div>
   );
 }

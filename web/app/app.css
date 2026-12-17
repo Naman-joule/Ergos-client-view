@@ -51,6 +51,10 @@ body.eg-stage:has(> .ecv-screen) {
   gap: var(--space-2);
   flex-wrap: nowrap;
 }
+@media (max-width: 599px) {
+  /* on a phone the day pager wraps its date, arrows and badge onto a second row instead of running off the screen */
+  .ecv-pager { flex-wrap: wrap; row-gap: var(--space-2); }
+}
 .ecv-pager .eg-chip--lg {
   white-space: nowrap;
 }
@@ -133,6 +137,8 @@ body.eg-stage:has(> .ecv-screen) {
 .ecv-card {
   padding: var(--space-6);
   display: grid;
+  /* one column that can shrink: a wide table scrolls inside its .ecv-table-wrap instead of widening the card and the page */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   align-content: start;
 }
@@ -481,6 +487,8 @@ body.eg-stage:has(> .ecv-screen) {
 .ecv-scope {
   padding: var(--space-5) var(--space-6) var(--space-6);
   display: grid;
+  /* one shrinkable column: the chips and pickers wrap or scroll inside the card rather than widening it */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   position: relative;
   z-index: 5;
@@ -1309,6 +1317,11 @@ body.eg-stage:has(> .ecv-screen) {
 }
 .ecv-scope .ecv-client {
   min-width: 190px;
+}
+@media (max-width: 599px) {
+  /* on a phone the client and plant pickers share the row's width instead of each asking for a 300px minimum */
+  .ecv-scope .ecv-client { min-width: 0; width: 100%; }
+  .ecv-plantsw__button { min-width: 0; flex: 1 1 0; }
 }
 .ecv-scope .ecv-plantsw__button {
   min-width: 220px;
@@ -2158,6 +2171,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@media (max-width: 599px) {
+  /* a long page title wraps on a phone rather than being cut to "Billing and cos…" */
+  .ecv-title { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+}
 .ecv-topbar {
   flex-wrap: nowrap;
   min-block-size: 44px;
@@ -2973,7 +2990,9 @@ body {
 
 /* tablet rail and phone tab bar: the pages open as a small menu, not inline */
 @media (max-width: 1179px) {
-  .ecv-screen > .ecv-side {
+  .ecv-screen > .ecv-side,
+  .ecv-side .ecv-nav {
+    /* the nav scrolls by default, which clipped the Energy and Reports menus that open beside or above it */
     overflow: visible;
   }
   .ecv-navgroup__chev {
@@ -3014,11 +3033,17 @@ body {
   .ecv-navgroup .ecv-navgroup__btn {
     height: 100%;
   }
+  /* the menu is a full-width panel just above the tab bar: the Energy tab sits at the left edge and
+     Reports at the right, so a menu anchored to its own tab ran off one side of the screen */
   .ecv-navgroup__menu {
-    left: auto;
+    position: fixed;
+    left: 8px;
     right: 8px;
     top: auto;
-    bottom: calc(100% + 8px);
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 8px);
+    min-width: 0;
+    max-height: 60vh;
+    overflow-y: auto;
   }
   .ecv-navgroup__btn[aria-current="page"] {
     background: transparent;
@@ -4137,6 +4162,13 @@ a.ecv-bill-rows__row:hover {
   overflow-y: auto;
   min-height: 0;
 }
+/* tablet rail and phone tab bar: the nav must not clip its Energy and Reports menus, which open beside or above it.
+   This comes after the rule above, which would otherwise win. */
+@media (max-width: 1179px) {
+  .ecv-side .eg-nav {
+    overflow: visible;
+  }
+}
 @media (max-width: 1179px) {
   .ecv-nav__group {
     display: none;
@@ -5100,6 +5132,7 @@ a.ecv-bill-rows__row:hover {
   margin: 0;
   padding-left: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   font-size: 13px;
   line-height: 1.55;
@@ -5253,6 +5286,102 @@ a.ecv-bill-rows__row:hover {
   border-radius: 2px;
   background: #facc15;
   vertical-align: middle;
+}
+.ecv-billview__mark--match {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.28);
+  box-shadow: 0 0 0 1px rgba(10, 80, 40, 0.45);
+}
+.ecv-billview__mark--mismatch {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.28);
+  box-shadow: 0 0 0 1px rgba(120, 10, 10, 0.45);
+}
+.ecv-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ecv-audit__sum {
+  margin: 0;
+  font-size: 13px;
+}
+.ecv-audit__bad {
+  color: #b91c1c;
+}
+.ecv-audit__res {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ecv-audit__res--match {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+.ecv-audit__res--mismatch {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+.ecv-audit__res--unchecked {
+  background: var(--surface-2);
+  color: var(--ink-muted);
+}
+/* four columns that fit the viewer's column: the figure cell carries its own explanation underneath */
+.ecv-audit__table th,
+.ecv-audit__table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+.ecv-audit__figure {
+  text-align: left;
+  min-width: 150px;
+}
+.ecv-audit__figure span {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ecv-audit__figure small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+.ecv-audit__num {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* a long list scrolls inside its own box rather than pushing the bill down the page */
+.ecv-audit__scroll {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ecv-audit__ok {
+  margin: 0;
+  font-size: 13px;
+  color: #15803d;
+}
+.ecv-audit__more summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 4px 0;
+}
+.ecv-audit__more ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.ecv-audit__more li {
+  margin-bottom: 4px;
 }
 .ecv-billview__controls {
   display: flex;

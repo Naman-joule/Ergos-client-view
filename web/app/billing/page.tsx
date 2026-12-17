@@ -16,6 +16,7 @@ import { Empty } from '@/components/ui/Empty';
 import { Icon } from '@/components/ui/Icon';
 import { BillViewer } from '@/components/widgets/billing/BillViewer';
 import { BillHighlightProvider } from '@/components/widgets/billing/BillHighlight';
+import { auditBill } from '@/lib/bill-audit';
 import { DiscomBill } from '@/components/widgets/billing/DiscomBill';
 import { MonthChain } from '@/components/widgets/savings/MonthChain';
 import { addMonths } from '@/lib/bill-month';
@@ -93,7 +94,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         {showBillSplit ? (
         <>
           <WidgetCell span="full" type="billing.discom">
-            <BillHighlightProvider figures={view.discom?.reading.figures ?? []} pages={view.billPages}>
+            <BillHighlightProvider figures={view.discom?.reading.figures ?? []} pages={view.billPages}
+              audit={view.discom ? auditBill(view.discom.reading, view.discom.tod, view.discom.savings?.slots ?? null) : []}>
             {consumptionMonth && oaMonth && billingMonth ? (
               <MonthChain plain steps={[
                 { kicker: 'OA month', month: monthLabel(oaMonth), note: 'IEX and solar drawn from the OA account' },

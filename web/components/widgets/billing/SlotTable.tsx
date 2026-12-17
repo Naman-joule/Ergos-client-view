@@ -124,6 +124,7 @@ function totalOf(slots: BillSlot[]): BillSlot {
 /** The bill's printed figure behind a slot value, if the bill prints it: billable kVAh, rate and amount per slot. */
 function figureFor(x: BillSlot, col: Col): { key: string; text: string } | null {
   if (x.tod <= 0) return null;
+  if (col === 'consumption') return { key: `tod.${x.tod}.consumption_kvah`, text: `${units(x.consumptionKvah)} kVAh` };
   if (col === 'grid_kvah') return { key: `tod.${x.tod}.billable_kvah`, text: `${units(x.billGridKvah)} kVAh` };
   if (col === 'grid_rate') return x.rate == null ? null : { key: `tod.${x.tod}.rate`, text: `₹${rate2(x.rate)} per kVAh` };
   if (col === 'grid_rs') return { key: `tod.${x.tod}.amount`, text: rupees(x.gridRs, 2) };

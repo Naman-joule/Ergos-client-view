@@ -7,6 +7,7 @@
 
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { BillFigure, BillPage } from '@/lib/queries/bill-reading';
+import type { AuditRow } from '@/lib/bill-audit';
 
 export interface Selected { key: string; text: string }
 
@@ -20,21 +21,31 @@ interface Highlight {
   /** Marks the figure, or clears its mark when it is already marked */
   toggle: (key: string, text: string) => void;
   clear: () => void;
+  /** The audit: each printed figure next to the app's figure, and whether they match */
+  audit: AuditRow[];
+  /** Whether the audit is shown on the bill */
+  auditOn: boolean;
+  toggleAudit: () => void;
 }
 
 const NONE: Highlight = {
   figures: [], pages: [], selected: [], has: () => false, isOn: () => false, toggle: () => {}, clear: () => {},
+  audit: [], auditOn: false, toggleAudit: () => {},
 };
 const Ctx = createContext<Highlight>(NONE);
 
-export function BillHighlightProvider({ figures, pages, children }: {
-  figures: BillFigure[]; pages: BillPage[]; children: ReactNode;
+export function BillHighlightProvider({ figures, pages, audit = [], children }: {
+  figures: BillFigure[]; pages: BillPage[]; audit?: AuditRow[]; children: ReactNode;
 }) {
   const [selected, setSelected] = useState<Selected[]>([]);
+  const [auditOn, setAuditOn] = useState(false);
   const keys = new Set(figures.map((f) => f.key));
   const value: Highlight = {
     figures,
     pages,
+    audit,
+    auditOn,
+    toggleAudit: () => setAuditOn((on) => !on),
     selected,
     has: (key) => keys.has(key),
     isOn: (key) => selected.some((s) => s.key === key),
@@ -66,11 +77,11 @@ const CHARGE_NAMES: Record<string, string> = {
   current_bill: 'Current bill amount', fppa: 'FPPA surcharge', arrear: 'Total arrear', rebate: 'Due date rebate',
   net_payable: 'Net payable amount',
 };
-const SLOT_NAMES: Record<string, string> = { billable_kvah: 'billable kVAh', rate: 'rate', amount: 'amount' };
+const SLOT_NAMES: Record<string, string> = { consumption_kvah: 'consumption kVAh', billable_kvah: 'billable kVAh', rate: 'rate', amount: 'amount' };
 
 /** A figure key as the bill prints it: "net_payable" → "Net payable amount", "tod.2.rate" → "TOD-2 rate". */
 export function figureLabel(key: string): string {
-  const m = /^tod\.(\d+)\.(billable_kvah|rate|amount)$/.exec(key);
+  const m = /^tod\.(\d+)\.(consumption_kvah|billable_kvah|rate|amount)$/.exec(key);
   if (m) return `TOD-${m[1]} ${SLOT_NAMES[m[2]!]}`;
   return CHARGE_NAMES[key] ?? key;
 }
