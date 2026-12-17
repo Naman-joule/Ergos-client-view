@@ -12,7 +12,6 @@ import { loadRealisedInputs } from '@/lib/queries/realised';
 import {
   loadExcessHistory, loadOaBuckets, loadSettlement, plantOaSources, type ExcessBill, type OaBucketsData,
 } from '@/lib/queries/settlement';
-import { ConsumptionSettlementCard } from '@/components/widgets/reports/ConsumptionSettlementCard';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
@@ -230,20 +229,6 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           <RecentBills history={history} plant={sel.plant.name} settleHref={settleHref} />
         </Suspense>
       ) : null} */}
-
-      {canEnergy ? (
-        <section id="plant-data" className="ecv-pd-anchor">
-          <ConsumptionSettlementCard
-            userId={user.id}
-            scope={view.scope}
-            clientId={sel.client.client_id}
-            plantId={sel.plant.plant_id}
-            sp={sp}
-            today={today}
-            actionHref="/#plant-data"
-          />
-        </section>
-      ) : null}
     </Shell>
   );
 }
