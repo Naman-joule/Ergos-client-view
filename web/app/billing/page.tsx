@@ -18,6 +18,7 @@ import { BillViewer } from '@/components/widgets/billing/BillViewer';
 import { BillHighlightProvider } from '@/components/widgets/billing/BillHighlight';
 import { auditBill } from '@/lib/bill-audit';
 import { DiscomBill } from '@/components/widgets/billing/DiscomBill';
+import { CalculatedBill } from '@/components/widgets/billing/CalculatedBill';
 import { MonthChain } from '@/components/widgets/savings/MonthChain';
 import { addMonths } from '@/lib/bill-month';
 import { billStore } from '@/lib/electricity-bill-ftp';
@@ -109,6 +110,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                   <>
                     <DiscomBill part="savings" bill={view.discom} plantId={sel.plant.plant_id} plantName={sel.plant.name} isAdmin={isAdmin}
                       params={discomParams} filesHref={filesHref} saveAction={saveBillReading.bind(null, sel.plant.plant_id)} />
+                    <CalculatedBill bill={view.discom} />
                     <DiscomBill part="slots" bill={view.discom} plantId={sel.plant.plant_id} plantName={sel.plant.name} isAdmin={isAdmin}
                       params={discomParams} filesHref={filesHref} saveAction={saveBillReading.bind(null, sel.plant.plant_id)} />
                   </>

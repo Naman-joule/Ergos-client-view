@@ -2,7 +2,8 @@
 // The app's own formulas (bill-savings.ts) are the "application bill". A printed figure the app can't work out is
 // listed as unchecked, not as a match.
 
-import { billCharges, type BillHeaderIn, type BillSlot, type BillTodIn } from './bill-savings.ts';
+import type { BillSlot, BillTodIn } from './bill-savings.ts';
+import { calculateBill, moneyAgrees, type BillCalcReading, type CalcLine } from './bill-calc.ts';
 
 export type AuditStatus = 'match' | 'mismatch' | 'unchecked';
 
@@ -20,61 +21,49 @@ export interface AuditRow {
 }
 
 /** The bill's header figures the audit reads (the reading row carries these, plus the fields below). */
-export interface AuditReading extends BillHeaderIn {
-  current_bill_rs: number | null;
-  billable_demand_kva: number | null;
-  fixed_rate_per_kva: number | null;
-}
-
-/** ₹ within 0.5% (or ₹1), the same tolerance the reconciliation uses. */
-const moneyAgrees = (printed: number, app: number) => Math.abs(printed - app) <= Math.max(1, Math.abs(printed) * 0.005);
-const rateAgrees = (printed: number, app: number) => Math.abs(printed - app) <= 0.01;
-
-const n = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+export type AuditReading = BillCalcReading;
 
 function row(key: string, label: string, unit: AuditRow['unit'], printed: number | null, app: number | null, note: string): AuditRow {
   if (printed == null) return { key, label, printed, app, unit, status: 'unchecked', note: 'not printed or not read' };
   if (app == null) return { key, label, printed, app, unit, status: 'unchecked', note };
-  const ok = unit === 'rate' ? rateAgrees(printed, app) : moneyAgrees(printed, app);
+  const ok = unit === 'rate' ? Math.abs(printed - app) <= 0.01 : moneyAgrees(printed, app);
   return { key, label, printed, app, unit, status: ok ? 'match' : 'mismatch', note };
 }
 
-/** The audit rows for a bill: its charges first, then each ToD slot's figures. Slots are compared when the app has them. */
-export function auditBill(r: AuditReading, tod: BillTodIn[], slots: BillSlot[] | null): AuditRow[] {
-  const c = r.energy_rs != null ? billCharges(r.energy_rs, r) : null;
-  const rows: AuditRow[] = [];
-  const bySlot = new Map((slots ?? []).map((s) => [s.tod, s]));
-  const slotEnergy = slots ? slots.reduce((a, s) => a + s.gridRs, 0) : null;
+/** A line of the recalculated bill (bill-calc.ts) as an audit row. */
+const fromLine = (l: CalcLine, label = l.label): AuditRow => {
+  const unit = l.unit === 'rate' ? 'rate' : 'rs';
+  if (l.printed == null) return { key: l.key, label, printed: null, app: l.calc, unit, status: 'unchecked', note: 'not printed or not read' };
+  if (l.calc == null) return { key: l.key, label, printed: l.printed, app: null, unit, status: 'unchecked', note: `the app has no formula for ${label.toLowerCase()}` };
+  return { key: l.key, label, printed: l.printed, app: l.calc, unit, status: l.status === 'match' ? 'match' : 'mismatch', note: l.formula };
+};
 
-  rows.push(row('energy', 'Energy charges', 'rs', r.energy_rs, slotEnergy,
-    "the sum of each slot's billed units × its rate"));
-  rows.push(row('fixed', 'Fixed charges', 'rs', r.fixed_rs,
-    r.fixed_rate_per_kva != null && r.billable_demand_kva != null ? r.fixed_rate_per_kva * r.billable_demand_kva : null,
-    'fixed rate × billable demand'));
-  rows.push(row('minimum', 'Minimum charges', 'rs', r.minimum_rs, null, 'the app has no formula for minimum charges'));
-  rows.push(row('excess_demand', 'Excess demand charges', 'rs', r.excess_demand_rs, null, 'the app has no formula for excess demand'));
-  rows.push(row('low_pf', 'Low power factor surcharge', 'rs', r.low_pf_rs, null, 'the app has no formula for the low PF surcharge'));
-  rows.push(row('fppa', 'FPPA surcharge', 'rs', r.fppa_rs, c ? c.fppaRs : null, 'FPPA % × (energy + fixed + minimum)'));
-  rows.push(row('ed', 'Electricity duty', 'rs', r.ed_rs, c ? c.edRs : null, 'ED % × (energy + fixed + minimum + FPPA)'));
-  rows.push(row('lpsc', 'Late payment surcharge', 'rs', r.lpsc_rs, null, 'the app has no formula for the late payment surcharge'));
-  rows.push(row('current_bill', 'Current bill amount', 'rs', r.current_bill_rs, c ? c.totalRs - c.fppaRs : null,
-    'the charges added up before FPPA: the bill prints FPPA separately, under the net payable'));
-  rows.push(row('arrear', 'Total arrear', 'rs', r.arrear_rs, null, 'the app has no record of earlier arrears'));
-  rows.push(row('rebate', 'Due date rebate', 'rs', r.rebate_rs != null ? Math.abs(r.rebate_rs) : null, c ? c.rebateRs : null,
-    'rebate % × (energy + fixed + minimum + FPPA + ED)'));
-  rows.push(row('net_payable', 'Net payable amount', 'rs', r.net_payable_rs,
-    c ? c.totalRs + n(r.arrear_rs) + n(r.lpsc_rs) : null, 'current bill + arrears + late payment surcharge'));
+/**
+ * The audit rows for a bill: its charges first, then each ToD slot's figures. The charges and each slot's rate and
+ * amount are recalculated from the bill's own figures (the same lines as the recalculated bill); a slot's consumption
+ * and billable units are compared with the app's own settlement when it has one.
+ */
+export function auditBill(r: AuditReading, tod: BillTodIn[], slots: BillSlot[] | null): AuditRow[] {
+  const bill = calculateBill(r, tod);
+  const line = (key: string) => [...bill.charges, ...bill.adjustments, ...bill.details, ...bill.arrears].find((l) => l.key === key)!;
+  const bySlot = new Map((slots ?? []).map((s) => [s.tod, s]));
+  const rows: AuditRow[] = [];
+
+  for (const key of ['energy', 'fixed', 'minimum', 'excess_demand', 'low_pf', 'fppa', 'ed', 'lpsc', 'current_bill', 'arrear', 'rebate', 'net_payable']) {
+    const l = line(key);
+    rows.push(fromLine(l, l.label.replace(/ @.*$/, '')));
+  }
 
   for (const t of tod) {
     const s = bySlot.get(t.tod);
+    const c = bill.slots.find((x) => x.tod === t.tod)!;
     const k = (f: string) => `tod.${t.tod}.${f}`;
     rows.push(row(k('consumption_kvah'), `TOD-${t.tod} consumption kVAh`, 'kvah', t.consumption_kvah,
       s ? s.consumptionKvah : null, 'the consumption the app reads for this slot'));
     rows.push(row(k('billable_kvah'), `TOD-${t.tod} billable kVAh`, 'kvah', t.billable_kvah,
       s ? s.gridKvah : null, 'consumption less the open access set off'));
-    rows.push(row(k('rate'), `TOD-${t.tod} rate`, 'rate', t.rate, null, 'the app takes the rate from the bill'));
-    rows.push(row(k('amount'), `TOD-${t.tod} amount`, 'rs', t.amount_rs, s ? s.gridRs : null,
-      'billable kVAh × the slot’s rate'));
+    rows.push(fromLine(c.rate, `TOD-${t.tod} rate`));
+    rows.push(fromLine(c.amount, `TOD-${t.tod} amount`));
   }
   return rows;
 }
