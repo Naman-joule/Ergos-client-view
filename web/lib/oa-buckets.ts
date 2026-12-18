@@ -207,6 +207,27 @@ export const upWindowsFor = (consumptionMonth: string): BucketWindowIn[] => {
   return UP_TOD_WINDOWS[isWinterBill(consumptionMonth) ? 'winter' : 'summer'].map((hours, i) => ({ tod: i + 1, hours }));
 };
 
+const UP_WINTER_BLOCKS = UP_TOD_WINDOWS.winter.map((h) => slotBlocks(h).join(','));
+
+/**
+ * Some UP DISCOM (PVVNL) summer bills (March–September) misprint winter slot hours ("05 to 11", "11 to 17",
+ * "17 to 23", "23 to 05") on TOD-1..4 even though the bill settles against summer periods ("05 to 10",
+ * "10 to 19", "19 to 03", "03 to 05"). Replace those winter labels with UP's summer windows when detected.
+ */
+export function fixBillTodHours<T extends { tod: number; hours: string | null }>(
+  consumptionMonth: string,
+  rows: readonly T[],
+  isUp: boolean,
+): T[] {
+  if (!isUp || isWinterBill(consumptionMonth) || rows.length !== 4) return [...rows];
+  const sorted = [...rows].sort((a, b) => a.tod - b.tod);
+  const matchesWinter = sorted.every((r, i) =>
+    r.tod === i + 1 && r.hours != null && slotBlocks(r.hours).join(',') === UP_WINTER_BLOCKS[i],
+  );
+  if (!matchesWinter) return [...rows];
+  return sorted.map((r, i) => ({ ...r, hours: UP_TOD_WINDOWS.summer[i]! }));
+}
+
 /** Windows from UPSLDC periods ("5 hrs to 11 hrs"), in the day's order from 05:00. */
 export function windowsFromPeriods(periods: string[]): BucketWindowIn[] {
   const start = (p: string) => ((periodBlocks(p)[0] ?? 1) - 21 + 96) % 96;

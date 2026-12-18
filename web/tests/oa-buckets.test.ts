@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { oaBuckets, upWindowsFor, windowLabel, windowsFromPeriods } from '../lib/oa-buckets.ts';
+import { fixBillTodHours, oaBuckets, upWindowsFor, windowLabel, windowsFromPeriods } from '../lib/oa-buckets.ts';
 import { STU_LOSS, WHEELING_LOSS, todSettlement } from '../lib/settled.ts';
 
 const close = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -25,6 +25,24 @@ test('windows: labels, the season default and UPSLDC periods in the day\'s order
   assert.deepEqual(upWindowsFor('2026-09').map((w) => w.hours), ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
   assert.deepEqual(windowsFromPeriods(summer.map((r) => r.time_period)).map((w) => w.hours),
     ['5 hrs to 10 hrs', '10 hrs to 19 hrs', '19 hrs to 03 hrs', '03 hrs to 5 hrs']);
+});
+
+test('fixBillTodHours: normalizes misprinted winter hours on UP summer bills only', () => {
+  const winterRows = [
+    { tod: 1, hours: '05 to 11' },
+    { tod: 2, hours: '11 to 17' },
+    { tod: 3, hours: '17 to 23' },
+    { tod: 4, hours: '23 to 05' },
+  ];
+  assert.deepEqual(fixBillTodHours('2026-08', winterRows, true).map((r) => r.hours),
+    ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
+  assert.deepEqual(fixBillTodHours('2026-09', winterRows, true).map((r) => r.hours),
+    ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
+  // winter month or non-UP plant keeps the hours untouched
+  assert.deepEqual(fixBillTodHours('2026-10', winterRows, true).map((r) => r.hours),
+    ['05 to 11', '11 to 17', '17 to 23', '23 to 05']);
+  assert.deepEqual(fixBillTodHours('2026-08', winterRows, false).map((r) => r.hours),
+    ['05 to 11', '11 to 17', '17 to 23', '23 to 05']);
 });
 
 test('summer periods pour into the winter window they overlap most; same-season periods one to one', () => {

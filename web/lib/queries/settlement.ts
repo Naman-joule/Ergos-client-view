@@ -16,7 +16,7 @@ import { meterShift } from './today';
 import { loadEnergyAccount, type EnergyAccountRow } from './upsldc';
 import { slotBlocks, type BillTodIn } from '../bill-savings';
 import {
-  billBuckets, isWinterBill, meterEnd, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
+  billBuckets, fixBillTodHours, isWinterBill, meterEnd, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
   type BucketRowIn, type BucketWindowIn, type OaBucket, type OaBucketTotal, type OaSources,
 } from '../oa-buckets';
 
@@ -324,6 +324,7 @@ export interface BillWindows { windows: BucketWindowIn[]; from: OaBucketsData['w
  *  name. Two queries at most, for any number of months, each made once per transaction. */
 export async function billWindows(q: Query, plantId: number, months: { month: string; oaPeriods: string[] }[]): Promise<Map<string, BillWindows>> {
   const out = new Map<string, BillWindows>();
+  const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
   const rows = !(await tableExists(q, 'electricity_bill_reading_tod')) ? []
     : await once(q, `billtod:${plantId}`, () => q<{ m: string; tod: number; hours: string | null; slab_pct: number | null }>(
       `SELECT to_char(consumption_month, 'YYYY-MM') AS m, tod, hours, slab_pct::float8 AS slab_pct
@@ -331,7 +332,9 @@ export async function billWindows(q: Query, plantId: number, months: { month: st
         ORDER BY consumption_month DESC, tod`, [plantId]));
   const byMonth = new Map<string, typeof rows>();
   for (const r of rows) if (slotBlocks(r.hours).length) byMonth.set(r.m, [...(byMonth.get(r.m) ?? []), r]);
-  const usable = [...byMonth].filter(([, r]) => r.length >= 2);   // newest first
+  const usable = [...byMonth]
+    .filter(([, r]) => r.length >= 2)
+    .map(([m, r]) => [m, fixBillTodHours(m, r, up)] as const);   // newest first
   for (const { month } of months) {
     const pick = usable.find(([m]) => m === month) ?? usable.find(([m]) => m < month && isWinterBill(m) === isWinterBill(month));
     if (pick) out.set(month, { windows: pick[1].map((r) => ({ tod: r.tod, hours: r.hours!, name: slabName(r.slab_pct) })),
@@ -343,7 +346,6 @@ export async function billWindows(q: Query, plantId: number, months: { month: st
     : await once(q, `upsldc-periods:${plantId}`, () => q<{ m: string; p: string }>(
       `SELECT to_char(make_date(year, month, 1), 'YYYY-MM') AS m, time_period AS p
          FROM upsldc_energy_account WHERE plant_id = $1 ORDER BY year, month, row_no`, [plantId]));
-  const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
   for (const { month, oaPeriods } of todo) {
     const mine = own.filter((r) => r.m === month).map((r) => r.p);
     out.set(month, mine.length ? { windows: windowsFromPeriods(mine), from: 'upsldc' }
@@ -393,7 +395,8 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
                 NULL::float8 AS adjusted_kvah, slab_pct::float8 AS slab_pct, NULL::float8 AS rate, NULL::float8 AS amount_rs
            FROM electricity_bill_reading_tod WHERE plant_id = $1 AND consumption_month = $2::date ORDER BY tod`, [plantId, from]);
       if (tod.length >= 2 && tod.every((t) => t.hours && t.consumption_kvah != null)) {
-        const { buckets, total } = billBuckets({ tod, rows: account, lineLossPct: r.line_loss_pct, pf: r.power_factor, nameOfBlock });
+        const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
+        const { buckets, total } = billBuckets({ tod: fixBillTodHours(consumptionMonth, tod, up), rows: account, lineLossPct: r.line_loss_pct, pf: r.power_factor, nameOfBlock });
         return { oaMonth, consumptionMonth, windowsFrom: 'bill', source: 'bill', bill: { no: r.bill_no, date: r.bill_date },
           buckets, total, days: { withData: 0, to: null, partial: false }, projected: null };
       }

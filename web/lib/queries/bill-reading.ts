@@ -6,7 +6,7 @@ import { obligationByMonth } from './realised';
 import { billWindows, meterByBlock, plantState, tariffSlotsFor } from './settlement';
 import { addMonths } from '../bill-month';
 import { buildEstimatedBillInputs, estimateAheadDays, estimateMeterRange, type EstimateAssumptions } from '../bill-estimate';
-import { isWinterBill } from '../oa-buckets';
+import { fixBillTodHours, isWinterBill } from '../oa-buckets';
 import { projectedDemand } from '../oa-timeline';
 import { istToday } from '../time';
 import { billSavings, type BillHeaderIn, type BillSavings, type BillTodIn, type BlockBuyIn, type DayBuyIn } from '../bill-savings';
@@ -256,7 +256,9 @@ export async function loadDiscomBill(q: Query, plantId: number, month: string | 
   if (pick.basis === 'bill') {
     const read = await loadReadHeaderAndTod(q, plantId, pick.month);
     if (!read) return null;
-    const { reading, tod } = read;
+    const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
+    const { reading } = read;
+    const tod = reading.kind === 'oa_adjustment' ? fixBillTodHours(pick.month, read.tod, up) : read.tod;
     const empty: DiscomBill = {
       months, basis: 'bill', estimate: null, reading, tod,
       savings: null, noUpsldc: false, obligation: { reportDays: 0, uploadedDays: 0, missingDays: 0 },
