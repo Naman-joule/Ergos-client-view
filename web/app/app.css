@@ -4025,7 +4025,8 @@ a.ecv-bill-rows__row:hover {
 
 /* Month to date: ‹ [month ▾] › */
 .ecv-monthpick { gap: 6px; flex-wrap: nowrap; }
-.ecv-monthpick__select { position: relative; padding-right: 10px; }
+.ecv-scope .ecv-monthpick__select,
+.ecv-monthpick__select { position: relative; width: auto; min-width: 158px; padding-right: 12px; }
 .ecv-monthpick__select select {
   appearance: none;
   -webkit-appearance: none;
@@ -4033,7 +4034,7 @@ a.ecv-bill-rows__row:hover {
   background: transparent;
   color: inherit;
   font: inherit;
-  padding: 0 18px 0 0;
+  padding: 0 20px 0 0;
   margin-right: -14px;
   cursor: pointer;
   min-width: 128px;
