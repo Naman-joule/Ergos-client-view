@@ -5,8 +5,9 @@ import type { Row, SheetData } from 'write-excel-file/node';
 import { monthLabel } from './bill-month';
 import type { BlockLine } from './block-rows';
 import type { DayStatus, PlantDay, PlantRef } from './queries/plant-days';
-import type { SolarSource, TodRow } from './queries/plant-tod';
+import { MAX_BLOCK_DAYS, type SolarSource, type TodRow } from './queries/plant-tod';
 import { blockStart } from './time';
+import { withLongSheet, type XRow } from './xlsx-stream';
 
 // The Consumption and settlement download: one Excel workbook, three sheets, every picked plant on each.
 //   15-min data     each block's consumption, IEX and solar at the same time, and grid per block
@@ -128,7 +129,10 @@ export async function plantWorkbook({ plants, bills, range, tod, days, blocks, s
   const who = plants.length === 1 ? `${plants[0]!.name}${plants[0]!.client ? ` · ${plants[0]!.client}` : ''}`
     : plants.length <= 4 ? plants.map((p) => p.name).join(', ') : `${plants.length} plants`;
   const ctx = { plants, fed, who, meta };
-  return write([blockSheet(ctx, blocks, sources, range), todSheet(ctx, tod, bills), daySheet(ctx, days, range)]);
+  const b = blockSheet(ctx, blocks, sources, range);
+  const sheets = [b.sheet, todSheet(ctx, tod, bills), daySheet(ctx, days, range)];
+  // the 15-minute rows are written as they're generated (lib/xlsx-stream.ts): a long range would not fit in memory
+  return b.rows ? withLongSheet(sheets as unknown as { data: XRow[] }[], 0, b.rows as () => Iterable<XRow>, (s) => write(s as unknown as Sheet[])) : write(sheets);
 }
 /** Plant names without the first word they all share, as in "HALDIRAM A11", "Haldiram 155" → "A11", "155". */
 export function shortNames(names: string[]): string[] {
@@ -150,7 +154,8 @@ const subtitle = (ctx: Ctx, what: string) => `${what} · ${ctx.who} · generated
 
 // ---------------------------------------------------------------- 15-minute data
 
-function blockSheet(ctx: Ctx, blocks: BlockLine[][] | null, sources: SolarSource[], range: { from: string; to: string }): Sheet {
+/** The 15-minute sheet's header, and its rows generated one at a time (null when the selection is too large). */
+function blockSheet(ctx: Ctx, blocks: BlockLine[][] | null, sources: SolarSource[], range: { from: string; to: string }): { sheet: Sheet; rows: (() => Iterable<Row>) | null } {
   const clients = new Set(ctx.plants.map((p) => p.clientId));
   const without = SOLAR_WITHOUT_DATA.filter((s) => s.clientIds.some((c) => clients.has(c)));
   type SolarCol = { head: string; value: (p: PlantRef, line: BlockLine, k: Map<number, number>) => Fig };
@@ -179,24 +184,27 @@ function blockSheet(ctx: Ctx, blocks: BlockLine[][] | null, sources: SolarSource
   const data = top('Consumption and settlement · 15-minute data', subtitle(ctx, `${dmy(range.from)} to ${dmy(range.to)}`),
     'Each block as it happened: demand from the plant’s meter, IEX purchased (the quantity bought, before open-access losses), and solar as the solar plant’s meter × this plant’s share. Grid = demand − IEX − solar, in red where IEX and solar were more than the plant used. The bill settles OA power by ToD window over the month, not by block: see the ToD settlement sheet. “-”: the plant takes no power from that source.', cols);
   if (!blocks) {
-    data.push(bandRow('Too much 15-minute data for one workbook. Pick fewer plants or a shorter range on the Consumption and settlement page.', cols.length));
-    return sheetOf('15-min data', data, cols, 5);
+    data.push(bandRow(`Too much 15-minute data for one workbook: an Excel sheet holds about ${MAX_BLOCK_DAYS.toLocaleString('en-IN')} plant-days. Pick fewer plants or a shorter range on the Consumption and settlement page.`, cols.length));
+    return { sheet: sheetOf('15-min data', data, cols, 5), rows: null };
   }
-  ctx.plants.forEach((p, n) => {
-    // the plant's solar sources: source id → its index in the plant's lines
-    const k = new Map(sources.filter((s) => s.feeds.some((f) => f.plantId === p.plantId)).map((s, i) => [s.id, i]));
-    for (const line of blocks[n]!) {
-      // a line above each day's first block, a darker one above each plant's first
-      const s: Style = line.block !== 1 ? rule : { ...rule, topBorderStyle: 'thin', topBorderColor: line === blocks[n]![0] ? C.brand : C.line };
-      const t = blockStart(line.block);
-      data.push([
-        { value: new Date(`${line.date}T${t}:00Z`), type: Date, format: 'dd-mm-yyyy hh:mm', align: 'left', ...s } as Cell,
-        date(line.date, s), { value: line.block, type: Number, format: '0', align: 'center', ...s } as Cell, todCell(line.tod, s), txt(p.name, s),
-        fig(line.demandKwh, s, KWH2), fig(line.iexKwh, s, KWH2), ...solarCols.map((c) => fig(c.value(p, line, k), s, KWH2)), fig(line.gridKwh, s, GRID2),
-      ]);
+  const all = blocks;
+  function* rows(): Iterable<Row> {
+    for (const [n, p] of ctx.plants.entries()) {
+      // the plant's solar sources: source id → its index in the plant's lines
+      const k = new Map(sources.filter((s) => s.feeds.some((f) => f.plantId === p.plantId)).map((s, i) => [s.id, i]));
+      for (const line of all[n]!) {
+        // a line above each day's first block, a darker one above each plant's first
+        const s: Style = line.block !== 1 ? rule : { ...rule, topBorderStyle: 'thin', topBorderColor: line === all[n]![0] ? C.brand : C.line };
+        const t = blockStart(line.block);
+        yield [
+          { value: new Date(`${line.date}T${t}:00Z`), type: Date, format: 'dd-mm-yyyy hh:mm', align: 'left', ...s } as Cell,
+          date(line.date, s), { value: line.block, type: Number, format: '0', align: 'center', ...s } as Cell, todCell(line.tod, s), txt(p.name, s),
+          fig(line.demandKwh, s, KWH2), fig(line.iexKwh, s, KWH2), ...solarCols.map((c) => fig(c.value(p, line, k), s, KWH2)), fig(line.gridKwh, s, GRID2),
+        ];
+      }
     }
-  });
-  return sheetOf('15-min data', data, cols, 5, true);
+  }
+  return { sheet: sheetOf('15-min data', data, cols, 5, true), rows };
 }
 
 // ---------------------------------------------------------------- ToD settlement

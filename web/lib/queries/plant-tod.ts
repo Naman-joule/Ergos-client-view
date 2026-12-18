@@ -25,8 +25,9 @@ export function billMonths(from: string, to: string): string[] {
   return out;
 }
 
-/** Plant-days of 15-minute lines one workbook can hold (96 rows each, built in memory): 3 plants for a year, about 0.9 GB at peak. */
-export const MAX_BLOCK_DAYS = 1100;
+/** Plant-days of 15-minute lines one workbook can hold: 96 rows each, below an Excel sheet's 10,48,576 rows (the rows
+ *  are written as they're generated, lib/xlsx-stream.ts, so memory isn't the limit). About 30 plants for a year. */
+export const MAX_BLOCK_DAYS = 10_900;
 
 /** Days from `from` to `to`, both counted (YYYY-MM-DD). */
 export const rangeDays = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
