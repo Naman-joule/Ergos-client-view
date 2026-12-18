@@ -58,6 +58,28 @@ body.eg-stage:has(> .ecv-screen) {
 .ecv-pager .eg-chip--lg {
   white-space: nowrap;
 }
+.ecv-daypick {
+  position: relative;
+  cursor: pointer;
+}
+.ecv-daypick:hover {
+  border-color: var(--line-strong);
+}
+.ecv-daypick:focus-within {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
+.ecv-daypick__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .ecv-today-badge {
   height: 20px;
   padding: 0 8px;
@@ -3222,6 +3244,18 @@ body {
   color: var(--ink-muted);
   pointer-events: none;
 }
+.ecv-supply__subchart {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.ecv-supply__subhead {
+  color: var(--ink-muted);
+}
+.ecv-supply__empty {
+  margin: var(--space-3) 0 0;
+  font-size: 13px;
+}
 
 /* ---- header user menu and account page ---- */
 .ecv-usermenu {
@@ -4288,7 +4322,8 @@ a.ecv-bill-rows__row:hover {
 .ecv-ov-bk__head b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ecv-ov-bk__plot {
   position: relative;
-  height: calc(var(--bucket) + var(--gap) + var(--graph));
+  margin-top: 32px;
+  height: calc(var(--bucket) + 2px + var(--gap) + var(--graph) + 2px);
 }
 .ecv-ov-bk__cols { position: absolute; inset: 0; }
 .ecv-ov-bk__col { position: relative; min-width: 0; }
@@ -4301,8 +4336,8 @@ a.ecv-bill-rows__row:hover {
   color: var(--ink-muted);
 }
 .ecv-ov-bk__axis b { color: var(--ink); font-weight: 600; }
-.ecv-ov-bk__axis--bucket { top: 0; }
-.ecv-ov-bk__axis--graph { bottom: calc(var(--graph) + 4px); }
+.ecv-ov-bk__axis--bucket { bottom: calc(var(--graph) + 2px + var(--gap) + var(--bucket) + 8px); }
+.ecv-ov-bk__axis--graph { bottom: calc(var(--graph) + 2px + 8px); }
 .ecv-ov-bk__tick {
   position: absolute;
   left: var(--gutter);
@@ -4334,20 +4369,19 @@ a.ecv-bill-rows__row:hover {
 }
 .ecv-ov-bk__bucket {
   top: 0;
-  /* border-box: the bucket's outer width is the bar's width (both 132px at most), and its outer height is --bucket,
-     the same as the consumption graph's (--graph), so the two boxes are the same size */
-  height: var(--bucket);
+  /* border-box: inner height is --bucket (matching --graph above bottom 2px floor), outer height is --bucket + 2px */
+  height: calc(var(--bucket) + 2px);
   box-sizing: border-box;
   border: 2px solid var(--ink);
   border-top: 0;
   border-radius: 0 0 14px 14px;
   background: var(--bk-bg);
 }
-.ecv-ov-bk__bar { bottom: 0; border-radius: 4px 4px 0 0; }
-/* the consumption graph's box, drawn as the bucket is (same width, same height, same outline), at the graph's place */
+.ecv-ov-bk__bar { bottom: 2px; width: min(calc(100% - 14px), 128px); border-radius: 4px 4px 12px 12px; }
+/* the consumption graph's box, drawn as the bucket is (same inner height --graph, same 2px floor) */
 .ecv-ov-bk__gbox {
   position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
-  width: min(calc(100% - 10px), 132px); height: var(--graph); box-sizing: border-box;
+  width: min(calc(100% - 10px), 132px); height: calc(var(--graph) + 2px); box-sizing: border-box;
   border: 2px solid var(--ink); border-top: 0; border-radius: 0 0 14px 14px;
   pointer-events: none;
 }
@@ -4436,7 +4470,16 @@ a.ecv-bill-rows__row:hover {
 }
 .ecv-ov-bk__pipe--iex i { background-image: linear-gradient(180deg, var(--c-iex) 0 8px, color-mix(in srgb, var(--c-iex) 55%, var(--bk-bg)) 8px 14px); }
 .ecv-ov-bk__pipe--solar i { background-image: linear-gradient(180deg, var(--c-solar) 0 8px, color-mix(in srgb, var(--c-solar) 55%, var(--bk-bg)) 8px 14px); }
+.ecv-ov-bk__pipe--stopped i {
+  animation: none;
+  background-image: none;
+  background: color-mix(in srgb, var(--ink-muted) 45%, var(--bk-bg));
+}
 @keyframes ecv-bk-fall { to { background-position: 0 14px; } }
+.ecv-ov-bk__row--caps {
+  margin-left: 0;
+  width: 100%;
+}
 .ecv-ov-bk__cap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -4445,7 +4488,7 @@ a.ecv-bill-rows__row:hover {
   align-content: start;
   text-align: center;
   min-width: 0;
-  padding: 0 var(--space-2);
+  padding: var(--space-1) var(--space-3);
 }
 .ecv-ov-bk__cap > b { font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 .ecv-ov-bk__cover { font-size: 12px; color: var(--ink-muted); }
@@ -4454,12 +4497,22 @@ a.ecv-bill-rows__row:hover {
   margin: var(--space-2) 0 0;
   display: grid;
   gap: 2px;
-  width: min(100%, 190px);
+  width: min(100%, 220px);
   font-size: 12px;
 }
 .ecv-ov-bk__cap dl div { display: flex; justify-content: space-between; gap: 8px; }
 .ecv-ov-bk__cap dt { color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px; }
 .ecv-ov-bk__cap dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ecv-ov-bk__cap-total {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ecv-ov-bk__cap-total dt,
+.ecv-ov-bk__cap-total dd {
+  color: var(--ink);
+  font-weight: 600;
+}
 /* a line between each window's consumption, so the four read as separate columns */
 .ecv-ov-bk__row .ecv-ov-bk__cap + .ecv-ov-bk__cap { border-left: 1px solid var(--line); }
 .ecv-ov-bk__dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }

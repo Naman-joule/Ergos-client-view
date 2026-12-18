@@ -51,10 +51,15 @@ export async function GET(req: Request) {
 
   // the whole timeline's series: the slider works each step out from it, so it moves without a request per step
   if (sp.get('series') === '1') {
+    const reqMonth = sp.get('month');
+    const next = addMonths(current, 1);
+    if (reqMonth != null && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(reqMonth) || reqMonth > next)) {
+      return json(400, { error: 'Bad request.' });
+    }
     const series = await withUser(user.id, async (q) => {
       const [plant] = await q<{ plant_id: number }>(`SELECT plant_id FROM plant WHERE plant_id = $1`, [plantId]);
       if (!plant) return null;
-      return loadOaSeries(q, plantId);
+      return loadOaSeries(q, plantId, reqMonth ?? undefined);
     });
     if (!series) return json(404, { error: 'No plant.' });
     return json(200, series);

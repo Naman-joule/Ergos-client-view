@@ -14,13 +14,13 @@ export interface PlantOption {
   href: string;
 }
 
-type Icons = Record<'factory' | 'pin' | 'check' | 'bolt' | 'search' | 'chevron' | 'left' | 'right', string>;
+type Icons = Record<'factory' | 'pin' | 'check' | 'bolt' | 'search' | 'chevron', string>;
 const Ico = ({ svg }: { svg: string }) => <span className="ecv-ico" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 
 /**
- * Plant switcher: shows only the selected plant (one row, whatever the plant count), with ‹ › to
- * step through the client's plants. Opening it gives a searchable list grouped by state, with
- * state filters once there are several states; arrow keys and Enter work throughout.
+ * Plant switcher: shows only the selected plant (one row, whatever the plant count). Opening it gives
+ * a searchable list grouped by state, with state filters once there are several states; arrow keys and
+ * Enter work throughout.
  */
 export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOption[]; selectedId: number; icons: Icons }) {
   const router = useRouter();
@@ -28,8 +28,6 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
   const sorted = useMemo(() => [...plants].sort((a, b) => collator.compare(a.name, b.name)), [plants, collator]);
   const index = Math.max(0, sorted.findIndex((p) => p.id === selectedId));
   const current = sorted[index]!;
-  const prev = sorted.length > 1 ? sorted[(index - 1 + sorted.length) % sorted.length] : null;
-  const next = sorted.length > 1 ? sorted[(index + 1) % sorted.length] : null;
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -92,12 +90,6 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
           </span>
           <span className="ecv-chev" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons.chevron }} />
         </button>
-        {prev && next ? (
-          <span className="ecv-plantsw__step">
-            <Link className="eg-icon-btn eg-icon-btn--sm" href={prev.href} aria-label={`Previous plant: ${prev.name}`} title={prev.name}><Ico svg={icons.left} /></Link>
-            <Link className="eg-icon-btn eg-icon-btn--sm" href={next.href} aria-label={`Next plant: ${next.name}`} title={next.name}><Ico svg={icons.right} /></Link>
-          </span>
-        ) : null}
       </div>
 
       {open ? (

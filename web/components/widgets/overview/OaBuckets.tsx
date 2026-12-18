@@ -6,18 +6,21 @@ const mwh = (kwh: number) => inr(kwh / 1000, 2);
 const pct = (share: number | null) => (share == null ? '—' : `${Math.round(share * 100)}%`);
 const EPS = 0.5;
 
-// Geometry, px. Buckets and bars share one scale (px per kWh), so a height means the same energy in both; the two
-// panels split PLOT_H by what they have to show, and neither gets shorter than MIN_H.
-const PLOT_H = 200, MIN_H = 70, GAP = 36, HEAD = 10;
+// Geometry, px. Upper buckets and lower consumption buckets share the exact same scale (0 to capMwh, BOX_H px),
+// so a given MWh has the identical height and tick lines in both rows.
+const BOX_H = 160, GAP = 64;
 
-/** Axis ticks from 0 up to `max` (in MWh or MVAh), on a 1/2/5 step. */
-function ticksTo(max: number, px: number): number[] {
-  const raw = max / Math.max(3, Math.floor(px / 44));
+/** Nice round ticks from 0 up to a ceiling >= maxMwh, so the top rim of both buckets lands on the top tick. */
+function niceAxis(maxMwh: number, heightPx: number): { ticks: number[]; capMwh: number } {
+  const safeMax = Math.max(1, maxMwh);
+  const maxIntervals = Math.max(3, Math.floor(heightPx / 34));
+  const raw = safeMax / maxIntervals;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw)!;
-  const out: number[] = [];
-  for (let i = 0; i * step <= max * 1.0001; i++) out.push(i * step);
-  return out;
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw)!;
+  const top = Math.max(step, Math.ceil((safeMax - 1e-9) / step) * step);
+  const ticks: number[] = [];
+  for (let i = 0; i * step <= top + 1e-9; i++) ticks.push(Math.round(i * step * 1000) / 1000);
+  return { ticks, capMwh: ticks[ticks.length - 1]! };
 }
 
 /**
@@ -47,22 +50,22 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
   const maxStored = Math.max(1, scale?.storedKwh ?? 0, ...buckets.map((b) => b.deliveredKwh));
   const maxDemand = Math.max(1, scale?.demandKwh ?? 0, ...buckets.map((b) => b.demandKwh));
   const maxUsed = Math.max(1, ...buckets.map((b) => Math.max(b.iexUsedKwh, b.solarUsedKwh)));
-  // one scale for both: the larger of the biggest stored and the biggest consumption fills half the plot
-  const k = PLOT_H / 2 / Math.max(maxStored, maxDemand);
+  // Upper and lower buckets share one identical scale from 0 to capMwh, aligned with the tick lines.
+  const { ticks, capMwh } = niceAxis(Math.max(maxStored, maxDemand) / 1000, BOX_H);
+  const k = BOX_H / (capMwh * 1000);
   const px = (kwh: number) => Math.round(kwh * k * 10) / 10;
-  // the bucket and the consumption graph are the same size: each is as tall as the taller of the two needs
-  const boxH = Math.max(MIN_H, Math.round(px(maxStored)) + HEAD, Math.round(px(maxDemand)) + HEAD);
-  const bucketH = boxH;
-  const graphH = boxH;
+  const bucketH = BOX_H;
+  const graphH = BOX_H;
   // the amount left, written on its own part of the bucket when the part is tall enough (it's above the bucket too)
   const chip = (name: string, kwh: number) => (px(kwh) >= 18
     ? <span className="ecv-ov-bk__chip"><span>{name} </span>{withUnit(kwh)}</span> : null);
   // the energy in a consumption segment, written in it when the segment is tall enough (as the ToD view does)
   const segVal = (kwh: number) => (px(kwh) >= 16 ? <span className="ecv-ov-bk__segval">{inr(kwh / 1000, 1)} {unit}</span> : null);
   const lane = (v: number) => (v > EPS ? 3 + 7 * (v / maxUsed) : 0);
+  const exhausted = buckets.some((b) => (showIex && b.iexKwh > EPS && b.iexLeftKwh <= EPS) || (showSolar && b.solarKwh > EPS && b.solarLeftKwh <= EPS));
   const idle = buckets.some((b) => (showIex && b.iexKwh > EPS && b.iexUsedKwh <= EPS) || (showSolar && b.solarKwh > EPS && b.solarUsedKwh <= EPS));
-  const ticks = ticksTo(maxDemand / 1000, px(maxDemand));
-  const tickText = (t: number) => inr(t, ticks.length > 1 && ticks[1]! < 1 ? 2 : 0);
+  const step = ticks.length > 1 ? ticks[1]! - ticks[0]! : 0;
+  const tickText = (t: number) => inr(t, step > 0 && step < 1 ? 2 : 0);
 
   return (
     <div className={`ecv-ov-bk${back ? ' ecv-ov-bk--back' : ''}`} style={{ '--n': buckets.length, '--bucket': `${bucketH}px`, '--gap': `${GAP}px`, '--graph': `${graphH}px` } as CSSProperties}>
@@ -86,13 +89,18 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
             <span className="ecv-ov-bk__axis ecv-ov-bk__axis--bucket"><b>OA stored</b>{oaLabel} · {unit}</span>
             <span className="ecv-ov-bk__axis ecv-ov-bk__axis--graph"><b>Consumption</b>{unit}</span>
             {ticks.map((t) => (
-              <i key={t} className={`ecv-ov-bk__tick${t === 0 ? ' ecv-ov-bk__tick--base' : ''}`} style={{ bottom: px(t * 1000) }}><span>{tickText(t)}</span></i>
+              <i key={`b-${t}`} className={`ecv-ov-bk__tick${t === 0 ? ' ecv-ov-bk__tick--base' : ''}`}
+                style={{ bottom: graphH + 2 + GAP + 2 + px(t * 1000) }}><span>{tickText(t)}</span></i>
+            ))}
+            {ticks.map((t) => (
+              <i key={`g-${t}`} className={`ecv-ov-bk__tick${t === 0 ? ' ecv-ov-bk__tick--base' : ''}`}
+                style={{ bottom: 2 + px(t * 1000) }}><span>{tickText(t)}</span></i>
             ))}
             <div className="ecv-ov-bk__row ecv-ov-bk__cols">
               {buckets.map((b) => {
                 const pipes = ([
-                  { key: 'iex', on: showIex, stored: b.iexKwh, used: b.iexUsedKwh, to: b.iexUsedKwh },
-                  { key: 'solar', on: showSolar, stored: b.solarKwh, used: b.solarUsedKwh, to: b.usedKwh },
+                  { key: 'iex', on: showIex, stored: b.iexKwh, used: b.iexUsedKwh, left: b.iexLeftKwh, to: b.iexUsedKwh },
+                  { key: 'solar', on: showSolar, stored: b.solarKwh, used: b.solarUsedKwh, left: b.solarLeftKwh, to: b.usedKwh },
                 ] as const).filter((p) => p.on && p.stored > EPS);
                 return (
                   <div key={b.tod} className="ecv-ov-bk__col" style={{ '--i': buckets.indexOf(b) } as CSSProperties}>
@@ -123,14 +131,15 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
                     </div>
                     {/* the total on top of the bar, with the dotted line at it (the ToD view's demand line) */}
                     {b.demandKwh > EPS ? <>
-                      <span aria-hidden="true" className="ecv-ov-bk__capline" style={{ bottom: px(b.demandKwh) }} />
-                      <span className="ecv-ov-bk__tot" style={{ bottom: px(b.demandKwh) + 4 }}>{inr(b.demandKwh / 1000, 1)} {unit}</span>
+                      <span aria-hidden="true" className="ecv-ov-bk__capline" style={{ bottom: 2 + px(b.demandKwh) }} />
+                      <span className="ecv-ov-bk__tot" style={{ bottom: 2 + px(b.demandKwh) + 4 }}>{inr(b.demandKwh / 1000, 1)} {unit}</span>
                     </> : null}
                     {pipes.map((p, i) => (
-                      <span key={p.key} aria-hidden="true" className={`ecv-ov-bk__pipe ecv-ov-bk__pipe--${p.key}`}
+                      <span key={p.key} aria-hidden="true"
+                        className={`ecv-ov-bk__pipe ecv-ov-bk__pipe--${p.key}${p.left <= EPS || p.used <= EPS ? ' ecv-ov-bk__pipe--stopped' : ''}`}
                         style={{
                           '--x': `${pipes.length === 1 ? 0 : i === 0 ? -11 : 11}px`, '--w': `${lane(p.used)}px`,
-                          bottom: p.used > EPS ? px(p.to) : px(b.demandKwh)
+                          bottom: 2 + (p.used > EPS ? px(p.to) : px(b.demandKwh))
                         } as CSSProperties}><i /></span>
                     ))}
                   </div>
@@ -151,34 +160,27 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
       {timeline}
 
       <div className="ecv-ov-bk__row ecv-ov-bk__row--caps">
-        {buckets.map((b) => (
-          <div key={b.tod} className="ecv-ov-bk__cap">
-            <b>{b.label}</b>
-            <span className="ecv-ov-bk__cover"><b>{pct(b.demandKwh > 0 ? b.usedKwh / b.demandKwh : null)}</b> from OA</span>
-            <dl>
-              <div><dt>Consumption</dt><dd>{withUnit(b.demandKwh)}</dd></div>
-              {showIex ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX</dt><dd>{withUnit(b.iexUsedKwh)}</dd></div> : null}
-              {showSolar ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar</dt><dd>{withUnit(b.solarUsedKwh)}</dd></div> : null}
-              <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--grid" />Grid</dt><dd>{withUnit(b.gridKwh)}</dd></div>
-              {b.carriedKwh > EPS ? <div><dt>Carried in</dt><dd>{withUnit(b.carriedKwh)}</dd></div> : null}
-            </dl>
-          </div>
-        ))}
-      </div>
-
-      <div className="ecv-ov-bk__sum">
-        <div className="ecv-table-wrap">
-          <table className="ecv-ov-bk__tie">
-            <thead><tr><th scope="col">All windows, {unit}</th><th scope="col">Stored</th><th scope="col">{partial ? 'Used so far' : 'Used'}</th><th scope="col">{leftWord}</th></tr></thead>
-            <tbody>
-              {showIex ? <tr><th scope="row"><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX</th><td>{mwh(total.iexKwh)}</td><td>{mwh(total.iexUsedKwh)}</td><td>{mwh(total.iexLeftKwh)}</td></tr> : null}
-              {showSolar ? <tr><th scope="row"><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar</th><td>{mwh(total.solarKwh)}</td><td>{mwh(total.solarUsedKwh)}</td><td>{mwh(total.solarLeftKwh)}</td></tr> : null}
-            </tbody>
-            <tfoot><tr><th scope="row">Total OA</th><td>{mwh(total.deliveredKwh)}</td><td>{mwh(total.usedKwh)}</td><td>{mwh(total.leftKwh)}</td></tr></tfoot>
-          </table>
-        </div>
-        <p>Consumption <b>{withUnit(total.demandKwh)}</b> − OA used <b>{withUnit(total.usedKwh)}</b> = grid <b>{withUnit(total.gridKwh)}</b>
-          <br /><b>{pct(total.demandKwh > 0 ? total.usedKwh / total.demandKwh : null)}</b> of consumption from OA</p>
+        {buckets.map((b) => {
+          const iexCode = showIex ? 'A' : null;
+          const solarCode = showSolar ? (showIex ? 'B' : 'A') : null;
+          const gridCode = showIex && showSolar ? 'C' : 'B';
+          const codes = [iexCode, solarCode, gridCode].filter(Boolean).join('+');
+          const sumKwh = (showIex ? b.iexUsedKwh : 0) + (showSolar ? b.solarUsedKwh : 0) + b.gridKwh;
+          return (
+            <div key={b.tod} className="ecv-ov-bk__cap">
+              <b>{b.label}</b>
+              <span className="ecv-ov-bk__cover"><b>{pct(b.demandKwh > 0 ? b.usedKwh / b.demandKwh : null)}</b> from OA</span>
+              <dl>
+                <div><dt>Consumption</dt><dd>{withUnit(b.demandKwh)}</dd></div>
+                {showIex ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX ({iexCode})</dt><dd>{withUnit(b.iexUsedKwh)}</dd></div> : null}
+                {showSolar ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar ({solarCode})</dt><dd>{withUnit(b.solarUsedKwh)}</dd></div> : null}
+                <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--grid" />Grid ({gridCode})</dt><dd>{withUnit(b.gridKwh)}</dd></div>
+                {b.carriedKwh > EPS ? <div><dt>Carried in</dt><dd>{withUnit(b.carriedKwh)}</dd></div> : null}
+                <div className="ecv-ov-bk__cap-total"><dt>Total ({codes})</dt><dd>{withUnit(sumKwh)}</dd></div>
+              </dl>
+            </div>
+          );
+        })}
       </div>
 
       <div className="eg-legend ecv-ov-legend">
@@ -187,7 +189,7 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
         <span><i className="eg-swatch ecv-ov-sw--grid" />Grid</span>
         {showIex ? <span><i className="eg-swatch ecv-ov-bk__l--iex-used" />IEX used from the bucket</span> : null}
         {showSolar && total.solarKwh > EPS ? <span><i className="eg-swatch ecv-ov-bk__l--solar-used" />Solar used from the bucket</span> : null}
-        {idle ? <span><i className="eg-swatch ecv-ov-bk__sw--case" />Grey pipe: stored, none used</span> : null}
+        {idle || exhausted ? <span><i className="eg-swatch ecv-ov-bk__sw--case" />Grey pipe: exhausted or none used</span> : null}
         <span>Buckets and bars share one scale. Pipe width: energy used in the window.</span>
       </div>
 

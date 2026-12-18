@@ -50,7 +50,6 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
   const overview: Item = { page: 'overview', href: '/', icon: 'apps', label: 'Overview', show: canEnergy || user.permissions.has('view_savings') };
   const energyViews = [
     { key: 'day', href: '/energy', label: 'Today' },
-    { key: 'mtd', href: '/energy?preset=mtd', label: 'Month to date' },
     { key: 'settlement', href: '/energy?view=settlement', label: 'ToD settlement' },
   ];
   const money: Item[] = [

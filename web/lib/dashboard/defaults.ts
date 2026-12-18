@@ -7,7 +7,7 @@ export const DEFAULT_SPEC: DashboardSpec = {
   pages: {
     today: {
       widgets: [
-        { type: 'today.tiles', span: 'full', tiles: ['demand', 'grid', 'iex', 'solar', 'peak', 'iex_price'] },
+        { type: 'today.tiles', span: 'full', tiles: ['demand', 'iex', 'solar', 'peak', 'iex_price'] },
         { type: 'today.supply', span: 'full' },
       ],
     },

@@ -57,7 +57,7 @@ export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls
               icons={{ chevron: icon('chevron-down', 16), check: icon('check', 16), search: icon('search', 16) }} />
             <PlantSwitcher plants={plants} selectedId={plant.plant_id}
               icons={{ factory: icon('factory', 18), pin: icon('pin', 12), check: icon('check', 16), bolt: icon('bolt', 13), search: icon('search', 16),
-                       chevron: icon('chevron-down', 16), left: icon('chevron-left', 18), right: icon('chevron-right', 18) }} />
+                       chevron: icon('chevron-down', 16) }} />
           </div>
           {controls ? <div className="ecv-scope__controls">{controls}</div> : null}
         </div>

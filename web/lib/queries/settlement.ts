@@ -2,8 +2,9 @@ import 'server-only';
 import type { Query } from '../db';
 import { addMonths, billOfTrade, type BillMonth } from '../bill-month';
 import {
-  iexSettledRate, powerFactor, settledByBlock, todName, todSettlement, type SlotTariffIn, type TodSettlement,
+  iexSettledRate, powerFactor, settledByBlock, STU_LOSS, todName, todSettlement, WHEELING_LOSS, type SlotTariffIn, type TodSettlement,
 } from '../settled';
+import { buyRows } from './exchange';
 import { istToday } from '../time';
 import { projectedDemand } from '../oa-timeline';
 import type { OaSeries, OaSeriesMonth } from '../oa-series';
@@ -422,24 +423,34 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
 }
 
 /**
- * The timeline's series (lib/oa-series.ts): the current month's metered demand per day, through today, and each of this
- * month's and next month's OA side. The slider works every step out from it in the browser, so one request serves the
- * whole timeline. Its steps match loadOaBuckets for the same day or month.
+ * The timeline's series (lib/oa-series.ts): the selected month's metered demand per day, and each of that month's
+ * and (when current) next month's OA side. The slider works every step out from it in the browser, so one request
+ * serves the whole timeline. Its steps match loadOaBuckets for the same day or month.
  */
-export async function loadOaSeries(q: Query, plantId: number): Promise<OaSeries> {
+export async function loadOaSeries(q: Query, plantId: number, month?: string): Promise<OaSeries> {
   const today = istToday();
   const current = today.slice(0, 7);
   const next = addMonths(current, 1);
-  const monthEndCurrent = lastDay(current);
+  const ym = month && month <= next ? month : current;
+  const isCurrent = ym === current;
+  const isFuture = ym > current;
+  const endDate = isCurrent ? today : lastDay(ym);
+  const meterFrom = isFuture ? `${current}-01` : `${ym}-01`;
+  const meterTo = isFuture ? today : endDate;
   const [thisMonth, nextMonth, meter] = await Promise.all([
-    seriesMonth(q, plantId, current),
-    seriesMonth(q, plantId, next),
-    meterDaily(q, plantId, `${current}-01`, today),
+    seriesMonth(q, plantId, ym),
+    isCurrent ? seriesMonth(q, plantId, next) : Promise.resolve(null),
+    meterDaily(q, plantId, meterFrom, meterTo),
   ]);
   return {
-    today, todayIdx: Number(today.slice(8, 10)) - 1, partial: monthEndCurrent > today,
-    meterDates: meter.dates, meterDaily: meter.daily, thisMonth, nextMonth,
-    nextDays: Number(lastDay(next).slice(8, 10)),
+    today: isFuture ? today : endDate,
+    todayIdx: isFuture ? -1 : Number(endDate.slice(8, 10)) - 1,
+    partial: isFuture || lastDay(ym) > endDate,
+    meterDates: meter.dates,
+    meterDaily: meter.daily,
+    thisMonth,
+    nextMonth,
+    nextDays: isCurrent ? Number(lastDay(next).slice(8, 10)) : 0,
   };
 }
 
@@ -509,28 +520,44 @@ export async function plantOaSources(q: Query, plantId: number): Promise<OaSourc
 }
 
 /**
- * The OA month's day-ahead forecast (forecast_type 'day_ahead', every model: the table holds one row per plant, day and
- * block), as UPSLDC-style rows for oaBuckets: each DISCOM window's energy, in MWh. A plant with only IEX takes it as
- * IEX; otherwise as solar. The rows name their period as the window's own hours, so each lands in its window.
+ * The OA month's open-access supply when UPSLDC's energy account isn't issued yet:
+ * - IEX: actual cleared/delivered IEX purchases from `buyRows` for `oaMonth` (grossed back up by STU/wheeling
+ *   so `oaBuckets` lands on the exact delivered kWh);
+ * - Solar: day-ahead forecast (`processed_forecast_data`, `forecast_type = 'day_ahead'`) for `oaMonth`.
+ * For IEX-only plants with no trades yet, falls back to putting `processed_forecast_data` in IEX as before.
  */
 async function forecastRows(q: Query, plantId: number, oaMonth: string, windows: BucketWindowIn[]): Promise<BucketRowIn[]> {
-  const perBlock = await q<{ block: number; kwh: number }>(
-    `SELECT block, (sum(value) / 4)::float8 AS kwh FROM processed_forecast_data
-      WHERE plant_id = $1 AND forecast_type = 'day_ahead' AND date >= $2 AND date <= $3
-      GROUP BY block`, [plantId, `${oaMonth}-01`, lastDay(oaMonth)]);
-  if (!perBlock.length) return [];
-  const kwh = new Map(perBlock.map((r) => [r.block, r.kwh]));
-  const { iex, solar } = await plantOaSources(q, plantId);
-  const toIex = iex && !solar;
+  const from = `${oaMonth}-01`, to = lastDay(oaMonth);
+  const [perBlock, iexBlocks, oaSrc] = await Promise.all([
+    q<{ block: number; kwh: number }>(
+      `SELECT block, (sum(value) / 4)::float8 AS kwh FROM processed_forecast_data
+        WHERE plant_id = $1 AND forecast_type = 'day_ahead' AND date >= $2 AND date <= $3
+        GROUP BY block`, [plantId, from, to]),
+    q<{ block: number; kwh: number }>(
+      `SELECT block_no AS block, sum(kwh)::float8 AS kwh
+         FROM ${buyRows('b.plant_id = $1 AND b.date >= $2::date AND b.date <= $3::date')} t
+        GROUP BY block_no`, [plantId, from, to]),
+    plantOaSources(q, plantId),
+  ]);
+  if (!perBlock.length && !iexBlocks.length) return [];
+  const solarKwh = new Map(perBlock.map((r) => [r.block, r.kwh]));
+  const iexKwh = new Map(iexBlocks.map((r) => [r.block, r.kwh]));
+  const hasIexTrades = iexBlocks.some((r) => r.kwh > 0);
+  const toIex = !hasIexTrades && oaSrc.iex && !oaSrc.solar;
+  const oaKeep = (1 - STU_LOSS) * (1 - WHEELING_LOSS);
   const rows: BucketRowIn[] = [];
   for (const w of windows) {
     const blocks = slotBlocks(w.hours);
     if (!blocks.length) continue;
-    const mwh = blocks.reduce((s, b) => s + (kwh.get(b) ?? 0), 0) / 1000;
+    const forecastMwh = blocks.reduce((s, b) => s + (solarKwh.get(b) ?? 0), 0) / 1000;
+    const iexMwh = hasIexTrades
+      ? blocks.reduce((s, b) => s + (iexKwh.get(b) ?? 0), 0) / 1000 / oaKeep
+      : (toIex ? forecastMwh : 0);
+    const solarMwh = hasIexTrades ? forecastMwh : (toIex ? 0 : forecastMwh);
     // the window's first and last block as an hours range ("5 hrs to 11 hrs"), the form periodBlocks reads
     const start = Math.floor((blocks[0]! - 1) / 4);
     const end = (Math.floor((blocks[blocks.length - 1]! - 1) / 4) + 1) % 24;
-    rows.push({ time_period: `${start} hrs to ${end} hrs`, inter_state_schedule_mwh: toIex ? mwh : 0, intra_state_share_mwh: toIex ? 0 : mwh });
+    rows.push({ time_period: `${start} hrs to ${end} hrs`, inter_state_schedule_mwh: iexMwh, intra_state_share_mwh: solarMwh });
   }
   return rows;
 }

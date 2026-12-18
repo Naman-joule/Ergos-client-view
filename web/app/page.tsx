@@ -1,4 +1,3 @@
-import { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
@@ -9,22 +8,24 @@ import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
 import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
 import { loadRealisedInputs } from '@/lib/queries/realised';
+import { loadBillMonth } from '@/lib/queries/savings';
 import {
-  loadExcessHistory, loadOaBuckets, loadSettlement, plantOaSources, type ExcessBill, type OaBucketsData,
+  loadOaBuckets, loadSettlement, plantOaSources, type OaBucketsData,
 } from '@/lib/queries/settlement';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
+import { isYm, monthChoices } from '@/lib/month-period';
 import { currentBlock, istToday } from '@/lib/time';
 import { inr, rupeeParts, rupees } from '@/lib/format';
-import { href, type SP } from '@/lib/page-params';
+import { href, one, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
 import { ScopeBar } from '@/components/shell/ScopeBar';
-import { Card } from '@/components/ui/Card';
+import { MonthPicker } from '@/components/shell/MonthPicker';
 import { Chip } from '@/components/ui/Chip';
 import { Empty } from '@/components/ui/Empty';
 import { Folder, Sheet } from '@/components/ui/Folder';
-import { Icon, type IconName } from '@/components/ui/Icon';
+import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
 import { Track } from '@/components/ui/Track';
 
@@ -34,8 +35,6 @@ export const metadata = { title: 'Overview' };
 const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayMon = (d: string) => `${Number(d.slice(8, 10))} ${MON3[Number(d.slice(5, 7)) - 1]}`;
 const mwh = (kwh: number) => inr(kwh / 1000, 2);
-const kwh = (v: number) => inr(Math.round(v));
-const SLOT: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD window' };
 const EPS = 0.5;
 
 /**
@@ -53,6 +52,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const today = istToday();
   const current = today.slice(0, 7);
+  const next = addMonths(current, 1);
+  const askedMonth = one(sp.month);
+  const selectedMonth = isYm(askedMonth) && askedMonth <= next ? askedMonth : current;
+  const isCurrent = selectedMonth === current;
+  const isNext = selectedMonth === next;
+  const keepMonth = !isCurrent ? selectedMonth : null;
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -64,30 +69,60 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     const [dataTo, latestAccount, now] = await Promise.all([
       lastReading(q, plantId),
       latestEnergyAccountMonth(q, plantId),
-      canEnergy ? loadSettlement(q, plantId, billFor('realised', current, today)) : Promise.resolve(null),
+      !isNext && canEnergy ? loadSettlement(q, plantId, billFor('realised', selectedMonth, today)) : Promise.resolve(null),
     ]);
-    // OA buckets for this month, from the settlement already read (also feeds the tiles)
-    const nowBuckets: OaBucketsData | null = canEnergy && now ? await loadOaBuckets(q, plantId, current, {
-      account: now.account, demandByBlock: now.demandByBlock,
-      withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null
-    }) : null;
+    // OA buckets for the selected month (from settlement when available, or forecast for next month)
+    const nowBuckets: OaBucketsData | null = canEnergy
+      ? now
+        ? await loadOaBuckets(q, plantId, selectedMonth, {
+            account: now.account, demandByBlock: now.demandByBlock,
+            withData: now.days.withData, lastDay: now.days.withData ? now.days.to : null
+          })
+        : isNext
+          ? await loadOaBuckets(q, plantId, selectedMonth)
+          : null
+      : null;
     // which OA sources the plant has (IEX, solar, or both): the buckets draw only those
     const oaSrc = canEnergy ? await plantOaSources(q, plantId) : null;
     const iexRate = now?.iex?.rate ?? null;
-    // the latest bill with a UPSLDC account, priced as the Savings page prices it
+    // realised savings for current/past months, or projected savings (current month's trades) for next month
     let saved = null;
-    if (canSavings && latestAccount) {
-      const bill = billOfTrade(`${latestAccount}-01`);
-      if (bill <= current) {
-        const [y, m] = latestAccount.split('-').map(Number) as [number, number];
-        const account = await loadEnergyAccount(q, plantId, y, m);
-        if (account.length) {
-          const inputs = await loadRealisedInputs(q, plantId, latestAccount, bill);
-          saved = { bill, oa: latestAccount, sv: billSavings(account, inputs) };
+    let projSaved = null;
+    if (canSavings && isNext) {
+      const proj = await loadBillMonth(q, plantId, sel.plant.name, billFor('projected', selectedMonth, today), null);
+      if (proj.rows.length) {
+        const pt = proj.totals;
+        const L = pt.losses;
+        const lost = L.ctuKwh + L.stuKwh + L.distKwh;
+        projSaved = {
+          bill: selectedMonth,
+          settledMwh: (L.days ? L.clearedKwh - lost : pt.volumeKwh) / 1000,
+          savingsRs: pt.savings,
+          paidRs: pt.iexCost,
+          gridCostRs: pt.gridCost,
+          belowPct: pt.percentBelow != null ? pt.percentBelow * 100 : null,
+        };
+      }
+    } else if (canSavings) {
+      const targetOa = addMonths(selectedMonth, -1);
+      const [ty, tm] = targetOa.split('-').map(Number) as [number, number];
+      const targetAccount = await loadEnergyAccount(q, plantId, ty, tm);
+      if (targetAccount.length) {
+        const inputs = await loadRealisedInputs(q, plantId, targetOa, selectedMonth);
+        saved = { bill: selectedMonth, oa: targetOa, sv: billSavings(targetAccount, inputs) };
+      } else if (isCurrent && latestAccount) {
+        const bill = billOfTrade(`${latestAccount}-01`);
+        if (bill <= current) {
+          const [y, m] = latestAccount.split('-').map(Number) as [number, number];
+          const account = await loadEnergyAccount(q, plantId, y, m);
+          if (account.length) {
+            const inputs = await loadRealisedInputs(q, plantId, latestAccount, bill);
+            saved = { bill, oa: latestAccount, sv: billSavings(account, inputs) };
+          }
         }
       }
     }
-    return { scope, sel, lag, dataTo, latestAccount, now, saved, nowBuckets, oaSrc, iexRate } as const;
+    return { scope, sel, lag, dataTo, latestAccount, now, saved, projSaved, nowBuckets, oaSrc, iexRate } as const;
   });
 
   if (!view.sel) {
@@ -97,23 +132,21 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Shell>
     );
   }
-  const { sel, now, saved, dataTo, nowBuckets, oaSrc, iexRate } = view;
-  // started now, awaited by the two cards that need it, each inside its own Suspense
-  const history: Promise<ExcessBill[]> = canEnergy
-    ? withUser(user.id, (q) => loadExcessHistory(q, sel.plant.plant_id)) : Promise.resolve([]);
+  const { sel, now, saved, projSaved, dataTo, nowBuckets, oaSrc, iexRate } = view;
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
-  const billLabel = monthLabel(current);
-  // pick the day in the current month if the user came here for it, else the whole current month on ToD settlement
-  const settleHref = (b?: string) => href('/energy', { ...base, view: 'settlement', bill: b && b !== current ? b : null });
+  const billLabel = monthLabel(selectedMonth);
+  // pick the day in the selected month if the user came here for it, else the selected month on ToD settlement
+  const settleHref = (b: string = isNext ? current : selectedMonth) => href('/energy', { ...base, view: 'settlement', bill: b && b !== current ? b : null });
   const savingsHref = (b?: string) => href('/savings', { ...base, bill: b ?? null });
 
-  // ---- this month's bill so far
+  // ---- selected month's bill so far (or full / projected month)
   const t = now?.settlement.total;
   const noMeter = !now || now.days.withData === 0;
-  const daysNote = now && now.days.withData ? `to ${dayMon(now.days.to)}` : 'no meter data yet';
+  const daysNote = now && now.days.withData ? `to ${dayMon(now.days.to)}` : isCurrent ? 'no meter data yet' : 'no meter data';
   // OA used, grid and excess as the bill nets them: per DISCOM ToD window (the buckets), IEX first, so the tiles tie
   // to the bucket card: consumption − OA used = grid, and OA delivered − OA used = what the buckets still hold
   const bt = nowBuckets?.total;
+  const hasProjDemand = isNext && Boolean(bt && nowBuckets?.projected);
   const iexUsedKwh = bt?.iexUsedKwh ?? t?.iexUsedKwh ?? 0;
   const solarUsedKwh = bt?.solarUsedKwh ?? t?.solarUsedKwh ?? 0;
   const oaUsedKwh = iexUsedKwh + solarUsedKwh;
@@ -121,49 +154,30 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const excessIexKwh = bt?.iexLeftKwh ?? t?.excessIexKwh ?? 0;
   const excessSolarKwh = bt?.solarLeftKwh ?? t?.excessSolarKwh ?? 0;
   const excessIexRs = iexRate != null ? excessIexKwh * iexRate : null;
+  const lastOa = addMonths(selectedMonth, -1);
 
-  // ---- what needs attention
-  const items: Item[] = [];          // this month's: before the past bills' items
-  const later: Item[] = [];          // data and account notices: after them
-  if (t && !noMeter && excessIexKwh > EPS) {
-    items.push({
-      tone: 'warning', icon: 'exchange', title: `Excess IEX on the ${billLabel} bill so far`,
-      body: `${kwh(excessIexKwh)} kWh${excessIexRs != null ? ` (${rupees(excessIexRs)})` : ''} settled beyond consumption. Provisional until the month ends.`,
-      href: settleHref(), cta: 'See by ToD window'
-    });
-  }
-  const billItems = (bills: ExcessBill[]): Item[] => bills.filter((h) => !h.partial && h.excessIexKwh > EPS).slice(0, 2).map((b) => ({
-    tone: 'warning', icon: 'receipt', title: `${monthLabel(b.bill)} bill had excess IEX`,
-    body: `${kwh(b.excessIexKwh)} kWh${b.excessIexRs != null ? ` (${rupees(b.excessIexRs)})` : ''} in ${b.slots.map((s) => SLOT[s] ?? s).join(', ')}.`,
-    href: settleHref(b.bill), cta: 'Open bill'
+  const choices = [next, ...monthChoices(today)];
+  const monthList = choices.includes(selectedMonth) ? choices : [...choices, selectedMonth];
+  const monthOptions = monthList.map((m) => ({
+    month: m,
+    label: monthLabel(m),
+    href: href('/', { client: sel.client.client_id, plant: sel.plant.plant_id, month: m !== current ? m : null }),
   }));
-  const lastOa = addMonths(current, -1);
-  if (canEnergy && view.latestAccount !== lastOa) {
-    later.push({
-      tone: 'default', icon: 'clock', title: `${monthLabel(lastOa)} energy account not loaded yet`,
-      body: `UPSLDC’s account for ${monthLabel(lastOa)} settles the ${billLabel} bill. Figures for it appear once Joulewise loads it.`,
-      href: settleHref(), cta: 'View settlement'
-    });
-  }
-  if (dataTo) {
-    const age = (Date.now() - Date.parse(`${dataTo.replace(' ', 'T')}:00+05:30`)) / 3_600_000;
-    if (age > 26) later.push({
-      tone: 'default', icon: 'gauge', title: 'Meter data is behind',
-      body: `The latest reading is from ${dayMon(dataTo)}, ${dataTo.slice(11)} IST. The plant’s logger may upload once a day.`,
-      href: href('/energy', base), cta: 'Open Energy'
-    });
-  }
-
   const scopeBar = (
     <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
-      clientHref={(c) => href('/', { client: c.client_id })}
-      plantHref={(p) => href('/', { client: sel.client.client_id, plant: p.plant_id })} />
+      clientHref={(c) => href('/', { client: c.client_id, month: keepMonth })}
+      plantHref={(p) => href('/', { client: sel.client.client_id, plant: p.plant_id, month: keepMonth })}
+      controls={<MonthPicker month={selectedMonth} options={monthOptions} />} />
   );
 
   const sv = saved?.sv;
-  const money = sv?.savingsRs != null ? rupeeParts(sv.savingsRs) : null;
-  const paid = sv ? sv.solarCostRs + sv.iexTotalRs : 0;
-  const below = sv?.finalGridCostRs && sv.savingsRs != null ? (sv.savingsRs / sv.finalGridCostRs) * 100 : null;
+  const folderSettled = isNext ? (projSaved?.settledMwh ?? null) : (sv?.settled ?? null);
+  const folderSavings = isNext ? (projSaved?.savingsRs ?? null) : (sv?.savingsRs ?? null);
+  const money = folderSavings != null ? rupeeParts(folderSavings) : null;
+  const paid = isNext ? (projSaved?.paidRs ?? 0) : (sv ? sv.solarCostRs + sv.iexTotalRs : 0);
+  const gridCostRs = isNext ? (projSaved?.gridCostRs ?? 0) : (sv?.finalGridCostRs ?? 0);
+  const below = isNext ? (projSaved?.belowPct ?? null) : (sv?.finalGridCostRs && sv.savingsRs != null ? (sv.savingsRs / sv.finalGridCostRs) * 100 : null);
+  const hasFolderData = isNext ? Boolean(projSaved) : Boolean(saved && sv);
 
   return (
     <Shell user={user} page="overview" liveBlock={currentBlock()} syncLag={view.lag} themeMode="light" dataTo={dataTo}>
@@ -171,92 +185,73 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
       <div className="ecv-ov-top">
         {canSavings ? (
-          <Folder sheets={sv ? <Sheet kicker="MWh settled"><b>{inr(sv.settled, 2)}</b></Sheet> : undefined}>
+          <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}>
             <div className="eg-folder__head">
-              <h2 className="eg-folder__title">Realised savings</h2>
-              <p className="eg-folder__sub">{saved ? `${sel.plant.name} · ${monthLabel(saved.bill)} bill` : sel.plant.name}</p>
+              <h2 className="eg-folder__title">{isNext ? 'Projected savings' : 'Realised savings'}</h2>
+              <p className="eg-folder__sub">{isNext ? `${sel.plant.name} · ${billLabel} bill` : saved ? `${sel.plant.name} · ${monthLabel(saved.bill)} bill` : sel.plant.name}</p>
             </div>
-            {saved && sv ? (
+            {hasFolderData ? (
               <div className="ecv-ov-hero">
-                <div className="eg-overline ecv-on-folder-muted">Saved against the DISCOM bill</div>
+                <div className="eg-overline ecv-on-folder-muted">{isNext ? 'Projected against the DISCOM bill' : 'Saved against the DISCOM bill'}</div>
                 {money ? <div className="ecv-big ecv-big--money">{money.whole}<span>{money.paise}</span></div> : <div className="ecv-big">—</div>}
                 <div className="ecv-ov-hero__row">
                   {below != null ? <Chip lg><Icon name="arrow-up" size={14} />{Math.abs(below).toFixed(1)}% {below >= 0 ? 'below' : 'above'} the grid cost</Chip> : null}
-                  <Link className="eg-btn eg-btn--sm ecv-ov-hero__link" href={savingsHref(saved.bill)}>How it adds up<Icon name="arrow-right" size={14} /></Link>
+                  <Link className="eg-btn eg-btn--sm ecv-ov-hero__link" href={isNext ? href('/savings', { ...base, view: 'projected' }) : savingsHref(saved!.bill)}>How it adds up<Icon name="arrow-right" size={14} /></Link>
                 </div>
-                {sv.finalGridCostRs ? (
-                  <Track value={paid / sv.finalGridCostRs} left={`Paid ${rupees(paid)}`} leftNote="Solar and IEX"
-                    right={`Grid ${rupees(sv.finalGridCostRs)}`} rightNote="What the DISCOM would have billed" />
+                {gridCostRs ? (
+                  <Track value={paid / gridCostRs} left={`Paid ${rupees(paid)}`} leftNote={isNext ? 'IEX landed' : 'Solar and IEX'}
+                    right={`Grid ${rupees(gridCostRs)}`} rightNote="What the DISCOM would have billed" />
                 ) : null}
               </div>
             ) : (
-              <p className="ecv-on-folder-muted ecv-ov-hero">No UPSLDC energy account has been loaded for this plant yet, so there is no realised bill to show.</p>
+              <p className="ecv-on-folder-muted ecv-ov-hero">{isNext
+                ? `No daily savings statements for ${monthLabel(lastOa)} yet, so there is no projected ${billLabel} bill to show.`
+                : isCurrent
+                  ? 'No UPSLDC energy account has been loaded for this plant yet, so there is no realised bill to show.'
+                  : `No UPSLDC energy account has been loaded for ${monthLabel(lastOa)}, so there is no ${billLabel} bill to show.`}</p>
             )}
           </Folder>
         ) : null}
 
         {canEnergy ? (
           <div className="ecv-tiles ecv-ov-tiles">
-            <StatTile series="demand" label="Consumption so far" icon="gauge" date={`${billLabel} · ${daysNote}`}
-              value={t && !noMeter ? mwh(t.demandKwh) : '—'} unit="MWh" />
-            <StatTile series="iex" label={noMeter ? 'OA delivered' : 'OA used so far'} icon="exchange"
-              date={!now || !t ? `${monthLabel(lastOa)} OA` : noMeter ? `${monthLabel(now.oaMonth)} IEX and solar`
-                : `of ${mwh(t.settledKwh)} MWh delivered for ${monthLabel(now.oaMonth)}`}
-              value={t ? mwh(noMeter ? t.settledKwh : oaUsedKwh) : '—'} unit="MWh"
-              foot={t ? `IEX ${mwh(noMeter ? t.iexKwh : iexUsedKwh)} · solar ${mwh(noMeter ? t.solarKwh : solarUsedKwh)}` : 'Account not loaded yet'} />
-            <StatTile series="grid" label="Grid after settlement" icon="tower" date="Drawn from the DISCOM"
-              value={t && !noMeter ? mwh(gridKwh) : '—'} unit="MWh" />
+            <StatTile series="demand"
+              label={isNext ? 'Projected consumption' : isCurrent ? 'Consumption so far' : 'Consumption'}
+              icon="gauge"
+              date={isNext ? `${billLabel} · ${nowBuckets?.projected ? `${nowBuckets.projected.basisDays}-day avg` : 'no meter data yet'}` : `${billLabel} · ${daysNote}`}
+              value={isNext ? (hasProjDemand && bt ? mwh(bt.demandKwh) : '—') : (t && !noMeter ? mwh(t.demandKwh) : '—')}
+              unit="MWh" />
+            <StatTile series="iex"
+              label={isNext ? (hasProjDemand ? 'OA used (projected)' : 'OA forecast') : (noMeter ? 'OA delivered' : isCurrent ? 'OA used so far' : 'OA used')}
+              icon="exchange"
+              date={isNext
+                ? (!nowBuckets || !bt ? `${monthLabel(lastOa)} forecast` : hasProjDemand ? `of ${mwh(bt.deliveredKwh)} MWh forecast for ${monthLabel(lastOa)}` : `${monthLabel(lastOa)} day-ahead forecast`)
+                : (!now || !t ? `${monthLabel(lastOa)} OA` : noMeter ? `${monthLabel(now.oaMonth)} IEX and solar` : `of ${mwh(t.settledKwh)} MWh delivered for ${monthLabel(now.oaMonth)}`)}
+              value={isNext ? (bt ? mwh(hasProjDemand ? oaUsedKwh : bt.deliveredKwh) : '—') : (t ? mwh(noMeter ? t.settledKwh : oaUsedKwh) : '—')}
+              unit="MWh"
+              foot={isNext
+                ? (bt ? `IEX ${mwh(hasProjDemand ? iexUsedKwh : bt.iexKwh)} · solar ${mwh(hasProjDemand ? solarUsedKwh : bt.solarKwh)}` : 'No forecast data yet')
+                : (t ? `IEX ${mwh(noMeter ? t.iexKwh : iexUsedKwh)} · solar ${mwh(noMeter ? t.solarKwh : solarUsedKwh)}` : 'Account not loaded yet')} />
+            <StatTile series="grid" label="Grid after settlement" icon="tower" date={isNext ? 'Projected from DISCOM' : 'Drawn from the DISCOM'}
+              value={isNext ? (hasProjDemand && bt ? mwh(gridKwh) : '—') : (t && !noMeter ? mwh(gridKwh) : '—')} unit="MWh" />
             <StatTile series="iex" label="Excess IEX" icon="bell" date="Settled beyond consumption"
-              value={t && !noMeter ? mwh(excessIexKwh) : '—'} unit="MWh"
-              foot={excessIexRs != null && excessIexKwh > EPS ? rupees(excessIexRs) : t && !noMeter && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined}
-              footChip={now?.days.partial ? <Chip tone="warning">Provisional</Chip> : undefined} />
+              value={isNext ? (hasProjDemand && bt ? mwh(excessIexKwh) : '—') : (t && !noMeter ? mwh(excessIexKwh) : '—')} unit="MWh"
+              foot={isNext
+                ? (hasProjDemand && bt && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined)
+                : (excessIexRs != null && excessIexKwh > EPS ? rupees(excessIexRs) : t && !noMeter && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined)}
+              footChip={isNext ? (bt ? <Chip tone="warning">Projected</Chip> : undefined) : (now?.days.partial ? <Chip tone="warning">Provisional</Chip> : undefined)} />
           </div>
         ) : null}
       </div>
 
-      <div className="ecv-ov-row ecv-ov-row--stack">
-        {canEnergy ? (
-          <OaBucketsPanel plantId={sel.plant.plant_id} current={current} today={today} initial={nowBuckets}
+      {canEnergy ? (
+        <div className="ecv-ov-row ecv-ov-row--stack">
+          <OaBucketsPanel key={`${sel.plant.plant_id}:${selectedMonth}`} plantId={sel.plant.plant_id} current={selectedMonth} today={today} initial={nowBuckets}
             sources={oaSrc} settlementHref={settleHref()} />
-        ) : null}
-        <Suspense fallback={<Attention items={[...items, ...later]} checking={canEnergy} />}>
-          <AttentionWithBills lead={items} later={later} history={history} billItems={billItems} />
-        </Suspense>
-      </div>
-
-      {/* {canEnergy ? (
-        <Suspense fallback={<Card title="Recent bills" sub={`${sel.plant.name} · loading…`}><div className="ecv-sx-loading" aria-busy="true" aria-label="Loading bills"><span /><span /><span /></div></Card>}>
-          <RecentBills history={history} plant={sel.plant.name} settleHref={settleHref} />
-        </Suspense>
-      ) : null} */}
+        </div>
+      ) : null}
     </Shell>
   );
-}
-
-type Item = { tone: 'warning' | 'accent' | 'default'; icon: IconName; title: string; body: string; href: string; cta: string };
-
-function Attention({ items, checking }: { items: Item[]; checking?: boolean }) {
-  const sub = items.length ? `${items.length} item${items.length === 1 ? '' : 's'}${checking ? ' · checking past bills…' : ''}` : checking ? 'Checking past bills…' : 'All clear';
-  return (
-    <Card title="Needs your attention" sub={sub}>
-      {items.length ? (
-        <ul className="ecv-ov-attn">
-          {items.map((i) => (
-            <li key={i.title} className={`ecv-ov-attn__item ecv-ov-attn__item--${i.tone}`}>
-              <span className="ecv-ov-attn__icon" aria-hidden="true"><Icon name={i.icon} size={16} /></span>
-              <div><b>{i.title}</b><p>{i.body}</p><Link className="ecv-link" href={i.href}>{i.cta}</Link></div>
-            </li>
-          ))}
-        </ul>
-      ) : checking ? null : <p className="eg-muted">Nothing needs your attention. Data is up to date and no bill has excess IEX.</p>}
-    </Card>
-  );
-}
-
-async function AttentionWithBills({ lead, later, history, billItems }: {
-  lead: Item[]; later: Item[]; history: Promise<ExcessBill[]>; billItems: (bills: ExcessBill[]) => Item[];
-}) {
-  return <Attention items={[...lead, ...billItems(await history), ...later]} />;
 }
 
 // async function RecentBills({ history, plant, settleHref }: { history: Promise<ExcessBill[]>; plant: string; settleHref: (b?: string) => string }) {

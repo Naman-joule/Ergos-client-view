@@ -30,7 +30,7 @@ export interface OaSeries {
   meterDates: string[];
   meterDaily: number[][];
   thisMonth: OaSeriesMonth;
-  nextMonth: OaSeriesMonth;
+  nextMonth: OaSeriesMonth | null;
   /** days in next month (its demand is projected over them) */
   nextDays: number;
 }
@@ -58,11 +58,29 @@ export function oaSeriesStep(s: OaSeries, key: string): OaBucketsData | null {
     ? { demandByBlock: meteredUpTo(s, s.today), withData: s.meterDates.length }
     : null;
 
+  if (key.startsWith('start=')) {
+    const m = s.thisMonth;
+    if (key.slice(6) !== m.consumptionMonth) return null;
+    return build(m, new Array<number>(BLOCKS).fill(0), {
+      days: { withData: 0, to: null, partial: s.partial },
+      projected: null,
+    });
+  }
+
   if (key.startsWith('day=')) {
     const day = key.slice(4);
     const m = s.thisMonth;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.slice(0, 7) !== m.consumptionMonth) return null;
     const i = Number(day.slice(8, 10)) - 1;
+    if (m.consumptionMonth > s.today.slice(0, 7)) {
+      const ahead = i + 1;
+      const demandByBlock = projectedDemand(new Array<number>(BLOCKS).fill(0), basis, ahead);
+      return build(m, demandByBlock, {
+        days: { withData: 0, to: null, partial: true },
+        projected: basis && ahead > 0 ? { days: ahead, basisDays: basis.withData } : null,
+        day,
+      });
+    }
     const withData = s.meterDates.filter((d) => d <= day);
     const ahead = Math.max(0, i - s.todayIdx);
     const demandByBlock = projectedDemand(meteredUpTo(s, day), basis, ahead);
@@ -75,7 +93,7 @@ export function oaSeriesStep(s: OaSeries, key: string): OaBucketsData | null {
 
   if (key.startsWith('month=')) {
     const m = s.nextMonth;
-    if (key.slice(6) !== m.consumptionMonth) return null;
+    if (!m || key.slice(6) !== m.consumptionMonth) return null;
     const demandByBlock = projectedDemand(new Array<number>(BLOCKS).fill(0), basis, s.nextDays);
     return build(m, demandByBlock, {
       days: { withData: 0, to: null, partial: true },

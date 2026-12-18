@@ -15,7 +15,7 @@ export interface ErgOSRuntime {
   }): ChartApi;
   areaChart(host: HTMLElement, opts: {
     series: AreaSeries[]; stacked?: boolean; line?: { label?: string; values: (number | null)[]; forecast?: boolean };
-    now?: number | null; cursorMax?: number; height?: number; unit?: string; slots?: boolean; label?: string;
+    length?: number; yMax?: number; now?: number | null; cursorMax?: number; height?: number; unit?: string; slots?: boolean; label?: string;
     onHover?: (row: AreaHoverRow) => void;
   }): ChartApi;
   trendChart(host: HTMLElement, opts: {

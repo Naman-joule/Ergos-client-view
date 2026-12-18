@@ -12,7 +12,6 @@ export function EnergyModes({ client, plant, mode, date, today }: {
   const opts = [
     { key: 'day', label: 'Day', to: href('/energy', { ...base, date: date !== today ? date : null }) },
     { key: 'last7', label: '7 days', to: href('/energy', { ...base, preset: 'last7' }) },
-    { key: 'mtd', label: 'Month to date', to: href('/energy', { ...base, preset: 'mtd' }) },
     { key: 'custom', label: 'Range', to: href('/energy', { ...base, from: addDays(date, -29), to: date }) },
     // IEX and solar from the OA month, settled against the next month's consumption by ToD slot
     { key: 'settlement', label: 'Settlement', to: href('/energy', { ...base, view: 'settlement' }) },

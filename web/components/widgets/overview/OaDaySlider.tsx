@@ -32,12 +32,15 @@ export function OaDaySlider({ points, index, onIndex }: {
           aria-label="Timeline" aria-valuetext={at.text}
           onChange={(e) => onIndex(Number(e.target.value))} />
         <ol className="ecv-ov-tl__ticks" aria-hidden="true">
-          {points.map((p, i) => (
-            <li key={p.key} className={i === index ? 'ecv-ov-tl__tick ecv-ov-tl__tick--on' : 'ecv-ov-tl__tick'}
-              style={{ '--p': last ? i / last : 0 } as CSSProperties}>
-              {p.tick != null && showDayTick(points.length, i) ? <span>{p.tick}</span> : null}
-            </li>
-          ))}
+          {points.map((p, i) => {
+            const clash = points.length > 16 && i === points.length - 2 && i % 5 === 0;
+            return (
+              <li key={p.key} className={i === index ? 'ecv-ov-tl__tick ecv-ov-tl__tick--on' : 'ecv-ov-tl__tick'}
+                style={{ '--p': last ? i / last : 0 } as CSSProperties}>
+                {p.tick != null && !clash && showDayTick(points.length, i) ? <span>{p.tick}</span> : null}
+              </li>
+            );
+          })}
         </ol>
       </div>
     </div>
@@ -45,19 +48,31 @@ export function OaDaySlider({ points, index, onIndex }: {
 }
 
 /**
- * The days of the month, then next month, as timeline steps. Days after `today` show the figures as of today (no meter
- * data for them yet), so their caption says so.
+ * Start (day 0, before any consumption), then the days of the month, then next month (when `monthForecast` is
+ * provided), as timeline steps. Days after `today` show the figures projected at the month-to-date daily average.
  */
-export function dayPointsOf(days: string[], today: string, monthForecast: string): TimelinePoint[] {
+export function dayPointsOf(days: string[], today: string, monthForecast: string | null): TimelinePoint[] {
+  const ym = days[0]?.slice(0, 7) ?? today.slice(0, 7);
+  const lastDay = days[days.length - 1];
+  const startPt: TimelinePoint = {
+    key: `start=${ym}`,
+    text: `Start of ${monthLabel(ym)}`,
+    tick: '0',
+    caption: 'before any consumption · buckets full',
+  };
+  const currentYm = today.slice(0, 7);
   const dayPts = days.map((d) => ({
     key: `day=${d}`,
     text: dayLabel(d),
     tick: String(Number(d.slice(8, 10))),
     caption: d === today ? 'today · the month as it stands'
+      : d.slice(0, 7) > currentYm ? `projected at ${monthLabel(currentYm)}’s daily average`
       : d > today ? 'after today · projected at the month-to-date daily average'
+      : d === lastDay && !monthForecast ? 'whole month'
       : 'month to date as of this day',
   }));
-  return [...dayPts, {
+  if (!monthForecast) return [startPt, ...dayPts];
+  return [startPt, ...dayPts, {
     key: `month=${monthForecast}`,
     text: monthLabel(monthForecast),
     tick: monthLabel(monthForecast).split(' ')[0]!.slice(0, 3),
