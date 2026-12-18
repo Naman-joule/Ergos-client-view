@@ -23,7 +23,7 @@ export interface PlantDay extends SettledDay {
   bill: string; oaMonth: string;
   status: DayStatus;
 }
-export interface PlantRef { plantId: number; name: string; client: string | null }
+export interface PlantRef { plantId: number; name: string; client: string | null; clientId: number | null }
 
 const lastDay = (month: string) => {
   const [y, m] = month.split('-').map(Number) as [number, number];
@@ -33,7 +33,7 @@ const lastDay = (month: string) => {
 /** Plants the user can see, in client then plant order (RLS drops the rest). */
 export function visiblePlants(q: Query, plantIds: number[]): Promise<PlantRef[]> {
   return q<PlantRef>(
-    `SELECT p.plant_id AS "plantId", p.name, c.name AS client
+    `SELECT p.plant_id AS "plantId", p.name, c.name AS client, p.client_id AS "clientId"
        FROM plant p LEFT JOIN client c ON c.client_id = p.client_id
       WHERE p.plant_id = ANY($1::int[]) ORDER BY c.name NULLS LAST, p.name`, [plantIds]);
 }

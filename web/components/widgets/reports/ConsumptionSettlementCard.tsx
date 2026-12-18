@@ -1,8 +1,8 @@
 import { Suspense } from 'react';
 import { MAX_RANGE_DAYS, dataRange, parsePlantIds } from '@/lib/queries/plant-days';
-import { MAX_BLOCK_MONTHS, billMonths } from '@/lib/queries/plant-tod';
+import { MAX_BLOCK_DAYS, billMonths, rangeDays } from '@/lib/queries/plant-tod';
 import type { Scope } from '@/lib/queries/scope';
-import { addMonths, monthLabel } from '@/lib/bill-month';
+import { monthLabel } from '@/lib/bill-month';
 import { href, type SP } from '@/lib/page-params';
 import { PlantPicker } from '@/components/widgets/overview/PlantPicker';
 import { PlantData, PlantDataLoading } from '@/app/PlantData';
@@ -32,7 +32,8 @@ export function ConsumptionSettlementCard({
   const range = dataRange(sp.dfrom, sp.dto, today);
   const exportHref = href('/api/export/plant-data', { plants: dataPlants.join(','), from: range.from, to: range.to });
   const exportBills = billMonths(range.from, range.to);
-  const blocksFit = dataPlants.length * exportBills.length <= MAX_BLOCK_MONTHS;
+  const plantDays = dataPlants.length * rangeDays(range.from, range.to);
+  const blocksFit = plantDays <= MAX_BLOCK_DAYS;
   const exportSpan = exportBills.length === 1
     ? `the ${monthLabel(exportBills[0]!)} bill`
     : `the ${monthLabel(exportBills[0]!)} to ${monthLabel(exportBills[exportBills.length - 1]!)} bills`;
@@ -63,7 +64,7 @@ export function ConsumptionSettlementCard({
         <div className="ecv-pd__dl-btns">
           <a className="eg-btn eg-btn--sm eg-btn--primary" href={exportHref} download><Icon name="download" size={14} />Download Excel</a>
         </div>
-        <small className="eg-muted">One workbook{dataPlants.length > 1 ? ': a summary of all plants, then each plant’s own sheets' : ''} for ToD settlement{blocksFit ? ', daily figures and 15-minute blocks' : ' and daily figures'}. ToD settlement{blocksFit ? ' and 15-minute blocks cover' : ' covers'} {exportSpan} in full, with {exportBills.length === 1 ? `${monthLabel(addMonths(exportBills[0]!, -1))} as the OA month` : 'the month before each as its OA month'}; daily covers the dates above. OA power is settled by ToD window only{blocksFit ? '; the 15-minute sheets show IEX, solar and consumption as recorded' : ''}.{blocksFit ? null : <b> 15-minute sheets are left out of a selection this large ({dataPlants.length} plants × {exportBills.length} bills). To include them, pick fewer plants or a shorter range, up to {MAX_BLOCK_MONTHS} plants × bills.</b>}</small>
+        <small className="eg-muted">One workbook, three sheets with every picked plant on each: <b>15-min data</b> (demand, IEX, each solar source and grid per block, for the dates above), <b>ToD settlement</b> ({exportSpan} in full) and <b>Day wise</b> (the dates above). Figures JW doesn’t have read “No data available with JW”; solar a plant doesn’t take reads “-”.{blocksFit ? null : <b> The 15-minute sheet is left empty for a selection this large ({dataPlants.length} plants × {plantDays / dataPlants.length} days). To include it, pick fewer plants or a shorter range: up to {MAX_BLOCK_DAYS.toLocaleString('en-IN')} plant-days, such as 3 plants for a year.</b>}</small>
       </div>
       <Suspense key={`${dataPlants.join(',')}|${range.from}|${range.to}`} fallback={<PlantDataLoading />}>
         <PlantData userId={userId} plantIds={dataPlants} from={range.from} to={range.to} />
