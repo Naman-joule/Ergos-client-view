@@ -34,6 +34,9 @@ async def lifespan(_app: FastAPI):
     s = settings_mod.load()
     if not s.database_url or not s.service_secret:
         raise RuntimeError("NL_DATABASE_URL and NL_SERVICE_SECRET must be set (see nl_service/.env.example)")
+    if len(s.service_secret) < 32 or s.service_secret == "CHANGE_ME":
+        # the web app refuses shorter secrets too, so every request would fail with 401
+        raise RuntimeError("NL_SERVICE_SECRET must be the same 32+ character value as the web app's (Vercel) NL_SERVICE_SECRET")
     cat = catalog_mod.load(s.catalog_path)
     web = WebApp(s.web_url, s.service_secret) if s.web_url else None
     if web is None and cat.virtual_names():
