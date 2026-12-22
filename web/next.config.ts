@@ -25,6 +25,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ['pg'],
+  // IEX billing's PDFs read their fonts from disk at run time, so the files must ship with the route that renders them
+  outputFileTracingIncludes: {
+    '/api/iex-billing': ['./node_modules/@fontsource/noto-sans/files/noto-sans-latin*-{400,600,700}-normal.woff'],
+  },
   poweredByHeader: false,
   // Old routes from before the four-destination navigation; query strings carry over.
   async redirects() {
