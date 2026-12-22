@@ -21,5 +21,6 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!login|api/health|_next/|vendor/|favicon\\.ico|favicon\\.svg).*)'],
+  // api/internal/: service-to-service routes that check their own signed token (lib/nl-bill-savings.ts), no cookie
+  matcher: ['/((?!login|api/health|api/internal/|_next/|vendor/|favicon\\.ico|favicon\\.svg).*)'],
 };

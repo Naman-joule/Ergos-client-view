@@ -5,6 +5,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { LiveRefresh } from './LiveRefresh';
 import { NavGroup } from './NavGroup';
 import { UserMenu } from './UserMenu';
+import { AskLauncher } from '../ask/AskPanel';
 import { iconSvg } from '@/lib/ui/icon-svg';
 import { blockEnd } from '@/lib/time';
 import type { SessionUser } from '@/lib/auth';
@@ -128,6 +129,7 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
               <span className="ecv-badge__dot" aria-hidden="true" />{badge.text}
             </span>
             <ThemeToggle moonSvg={iconSvg('moon', 18)} defaultMode={themeMode} />
+            {user.permissions.has('view_nl_query') ? <AskLauncher /> : null}
             {/* user menu: who is signed in, account settings, sign out (a bare arrow icon wasn't recognisable) */}
             <UserMenu summary={initials(user.name)} label={`Account menu for ${user.name}`} title={`${user.name} · ${user.email}`}>
               <div className="ecv-usermenu__panel" role="menu">

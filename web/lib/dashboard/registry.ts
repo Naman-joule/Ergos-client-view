@@ -1,7 +1,8 @@
 import type { DashboardSpec, SavingsWidget, TodayWidget, WidgetType } from './schema.ts';
 
 export type Permission =
-  | 'view_today' | 'view_savings' | 'view_iex' | 'view_banking' | 'view_billing' | 'manage_dashboards' | 'admin_access';
+  | 'view_today' | 'view_savings' | 'view_iex' | 'view_banking' | 'view_billing' | 'manage_dashboards' | 'admin_access'
+  | 'view_nl_query';
 
 /** The permission each widget needs. Whatever the config says, widgets the user can't see are dropped. */
 export const WIDGET_PERMISSION: Record<WidgetType, Permission> = {
