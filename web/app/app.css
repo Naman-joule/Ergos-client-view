@@ -652,6 +652,9 @@ body.eg-stage:has(> .ecv-screen) {
   font-size: 12px;
   color: var(--ink-muted);
 }
+.ecv-tag { font-weight: 600; }
+.ecv-tag--ok { color: var(--accent); }
+.ecv-tag--warn { color: var(--warning); }
 .ecv-option__check {
   display: inline-flex;
   color: var(--accent);

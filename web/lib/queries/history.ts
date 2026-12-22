@@ -2,12 +2,13 @@ import 'server-only';
 import { buyRows } from './exchange';
 import { STATEMENT_COSTS_SQL } from './statement';
 import type { Query } from '../db';
-import { addDays, currentBlock, istToday } from '../time';
+import { addDays, currentBlock, istToday, isYmd } from '../time';
 import { allocate, SUPPLY_LAYERS } from '../supply';
 import { billDay, billTotal, type BillDay } from '../bill';
 import { rangeRunStats, type RunStats, type TodInput } from '../tod';
 import { meterShift, normaliseTod, todSchedule } from './today';
 import { monthToDate } from '../month-period';
+import { solarLinks } from './solar-links';
 
 // History: a plant's energy supply over a date range. Per day and 15-minute block it applies exactly the
 // same rules as Today (lib/supply.ts: IEX first, then solar, banking, grid), then returns daily totals, the
@@ -23,7 +24,6 @@ export interface HistoryPeriod {
   month?: string;
 }
 
-const isYmd = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const one = (v: unknown) => (Array.isArray(v) ? v[0] : v);
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
@@ -36,6 +36,7 @@ export function resolveHistoryPeriod(p: { preset?: unknown; from?: unknown; to?:
     let to = isYmd(t) ? t : today;
     if (to > today) to = today;
     let from = isYmd(f) ? f : addDays(to, -6);
+    if (from > today) from = today;               // both ends in the past: a future 'from' swapped in would run past today
     if (from > to) [from, to] = [to, from];
     let clamped = false;
     if (daysBetween(from, to) > HISTORY_MAX_DAYS) { from = addDays(to, -(HISTORY_MAX_DAYS - 1)); clamped = true; }
@@ -103,8 +104,7 @@ export async function loadHistory(q: Query, plantId: number, period: HistoryPeri
   const shift = meterShift();
   const today = istToday();
 
-  const mappings = await q<{ source_plant_id: number; s_t_ratio: number }>(
-    `SELECT source_plant_id, s_t_ratio FROM plant_gen_con_mapping WHERE target_plant_id = $1 AND is_active`, [plantId]);
+  const mappings = await solarLinks(q, plantId);
   const plantIds = [plantId, ...mappings.map((m) => m.source_plant_id)];
   const ratio = new Map(mappings.map((m) => [m.source_plant_id, Number(m.s_t_ratio) || 0]));
 

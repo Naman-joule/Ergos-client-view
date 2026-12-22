@@ -3,6 +3,7 @@ import { withUser } from '@/lib/db';
 import { billingWorkbook } from '@/lib/export';
 import { loadBilling, resolveBillingMonths } from '@/lib/queries/billing';
 import { loadDiscomBill } from '@/lib/queries/bill-reading';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
   if (!user.permissions.has('view_billing')) return text(403, 'You do not have access to billing.');
   const sp = new URL(req.url).searchParams;
   const plantId = Number(sp.get('plant'));
-  if (!Number.isInteger(plantId) || plantId <= 0) return text(400, 'Bad request.');
+  if (!isDbId(plantId)) return text(400, 'Bad request.');
   const months = resolveBillingMonths(sp.get('months'));
   const bill = /^\d{4}-\d{2}$/.test(sp.get('bill') ?? '') ? sp.get('bill') : null;
   const out = await withUser(user.id, async (q) => {

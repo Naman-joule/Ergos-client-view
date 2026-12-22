@@ -4,6 +4,7 @@ import { settlementWorkbook } from '@/lib/export';
 import { resolveBillMonth } from '@/lib/bill-month';
 import { loadExcessHistory, loadSettlement } from '@/lib/queries/settlement';
 import { istToday } from '@/lib/time';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ export async function GET(req: Request) {
 
   const sp = Object.fromEntries(new URL(req.url).searchParams);
   const plantId = Number(sp.plant);
-  if (!Number.isInteger(plantId) || plantId <= 0) return text(400, 'Bad request.');
+  if (!isDbId(plantId)) return text(400, 'Bad request.');
   const bm = resolveBillMonth({ bill: sp.bill }, istToday());          // never later than this month's bill
 
   const out = await withUser(user.id, async (q) => {

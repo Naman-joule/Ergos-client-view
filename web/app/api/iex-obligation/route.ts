@@ -1,5 +1,6 @@
 import { currentUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -110,7 +111,7 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const plant = Number(sp.get('plant'));
   const month = /^(\d{4})-(\d{2})$/.exec(sp.get('month') ?? '');
-  if (!Number.isSafeInteger(plant) || plant <= 0 || !month) return json(400, { ok: false, error: 'Bad request.' });
+  if (!isDbId(plant) || !month) return json(400, { ok: false, error: 'Bad request.' });
   const y = Number(month[1]);
   const m = Number(month[2]);
   if (m < 1 || m > 12) return json(400, { ok: false, error: 'Bad month.' });

@@ -11,6 +11,7 @@ ergOS Postgres ──(Python sync, every 15 min, in our k8s cluster)──▶ Su
 | `db/migrations/` | `001_schema.sql` tables, `002_security.sql` app role, grants, helper functions and RLS policies, `003_seed_rbac.sql` roles and permissions |
 | `db/seed/` | `demo_seed.sql` / `demo_cleanup.sql`: fictional demo data for a **local** database only |
 | `db/tests/rls_isolation.sql` | Tenant isolation checks, run as the app role. Every line must say `ok` |
+| `db/tests/planning_access.sql` | Who may see and change planning data (migration 026), run as the owner. Leaves nothing behind |
 | `sync/` | ergOS → reporting DB copy job (Python 3.12, psycopg 3), Dockerfile, k8s CronJobs |
 | `web/` | Next.js 15 app (App Router, React 19, TypeScript strict), ergOS Harmony design system |
 
@@ -112,6 +113,7 @@ for f in db/migrations/*.sql; do psql ecv -v ON_ERROR_STOP=1 -f $f; done
 psql ecv -v ON_ERROR_STOP=1 -f db/seed/demo_seed.sql
 psql ecv -c "ALTER ROLE ergos_view_app LOGIN PASSWORD 'app-local'"
 psql "postgresql://ergos_view_app:app-local@localhost/ecv" -f db/tests/rls_isolation.sql
+psql ecv -f db/tests/planning_access.sql
 
 cd web
 cat > .env.local <<EOF

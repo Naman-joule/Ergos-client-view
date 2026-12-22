@@ -11,6 +11,7 @@ import type { DayStatus, PlantRef } from './plant-days';
 import { billWindows, blockNames, meterByBlock, plantState, tariffSlotsFor, type BillWindows } from './settlement';
 import { meterShift } from './today';
 import type { EnergyAccountRow } from './upsldc';
+import { OA_SOLAR_LINK } from './solar-links';
 
 // Data for the Consumption and settlement download (lib/plant-export.ts):
 //   loadPlantTod     one row per ToD window per bill (consumption month M, OA month M − 1), settled as the ToD
@@ -93,7 +94,7 @@ export interface SolarSource {
   feeds: { plantId: number; name: string; ratio: number }[];
 }
 
-/** The solar plants that feed any of `plantIds`, by name, each with every plant it feeds. */
+/** The open-access solar plants that feed any of `plantIds`, by name, each with every plant it feeds. */
 export async function solarSources(q: Query, plantIds: number[]): Promise<SolarSource[]> {
   if (!plantIds.length) return [];
   const rows = await q<{ id: number; name: string | null; plant_id: number; plant: string | null; r: number }>(`
@@ -101,7 +102,8 @@ export async function solarSources(q: Query, plantIds: number[]): Promise<SolarS
       FROM plant_gen_con_mapping m
       LEFT JOIN plant s ON s.plant_id = m.source_plant_id
       LEFT JOIN plant t ON t.plant_id = m.target_plant_id
-     WHERE m.is_active AND m.source_plant_id IN (
+     WHERE ${OA_SOLAR_LINK}
+       AND m.source_plant_id IN (
              SELECT source_plant_id FROM plant_gen_con_mapping WHERE is_active AND target_plant_id = ANY($1::int[]))
      ORDER BY s.name, t.name`, [plantIds]);
   const out = new Map<number, SolarSource>();

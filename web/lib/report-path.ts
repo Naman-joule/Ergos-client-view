@@ -8,7 +8,7 @@ export const REPORT_KINDS = {
   zip: { column: 'zip_bundle_path', label: 'ZIP', type: 'application/zip' },
 } as const;
 export type ReportKind = keyof typeof REPORT_KINDS;
-export const isReportKind = (k: unknown): k is ReportKind => typeof k === 'string' && k in REPORT_KINDS;
+export const isReportKind = (k: unknown): k is ReportKind => typeof k === 'string' && Object.hasOwn(REPORT_KINDS, k);
 
 export type ReportLocation = { via: 'url'; url: string } | { via: 'ftp'; path: string } | null;
 

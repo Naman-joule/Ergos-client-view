@@ -73,6 +73,9 @@ TABLES: tuple[Table, ...] = (
     Table("day_ahead_market_snapshot", "window", FAST, ("id",), date_column="date", window_days=3, source="iex"),
     Table("real_time_market_snapshot", "window", FAST, ("id",), date_column="date", window_days=3, source="iex"),
     Table("green_day_ahead_market_snapshot", "window", FAST, ("id",), date_column="date", window_days=3, source="iex"),
+    # ergOS's own day-ahead price forecast (migration 026), future days included: the month plans bid from it.
+    Table("iex_price_forecast", "window", SLOW, ("id",), date_column="date", window_days=60,
+          extra_where="lower(market_type) = 'dam'"),
 
 
     Table("plant_processed_meter_data", "window", FAST, ("id",),

@@ -18,6 +18,34 @@ function clientMeta(plants: PlantRow[]): string {
   return `${plants.length} plant${plants.length === 1 ? '' : 's'}${where}`;
 }
 
+/** The client and plant lists the switchers show, without links: each page adds its own. */
+export function scopeOptions(scope: Scope, clientId: number): { clients: Omit<ClientOption, 'href'>[]; plants: Omit<PlantOption, 'href'>[] } {
+  const byClient = (id: number) => scope.plants.filter((p) => p.client_id === id);
+  return {
+    clients: scope.clients.map((c) => ({
+      id: c.client_id, name: c.name, initials: initials(c.alias_name || c.name), meta: clientMeta(byClient(c.client_id)), logo: resolveLogoUrl(c.logo_url),
+    })),
+    plants: byClient(clientId).map((p) => ({
+      id: p.plant_id,
+      name: p.name,
+      location: p.discom ?? p.state,
+      capacity: p.connected_load ? `${inr(p.connected_load, p.connected_load % 1 ? 2 : 0)} MW` : '—',
+      voltage: p.voltage_level ? p.voltage_level.replace(/_kv$/i, ' kV') : '—',
+      state: p.state,
+      autoTrading: !!p.is_auto_trading_enabled,
+    })),
+  };
+}
+
+/** The switchers' icons, as markup a client component can take. */
+export function scopeIcons() {
+  const icon = (n: string, s = 14) => iconSvg(n, s);
+  return {
+    client: { chevron: icon('chevron-down', 16), check: icon('check', 16), search: icon('search', 16) },
+    plant: { factory: icon('factory', 18), pin: icon('pin', 12), check: icon('check', 16), bolt: icon('bolt', 13), search: icon('search', 16), chevron: icon('chevron-down', 16) },
+  };
+}
+
 /**
  * The page's scope: which client (switcher) and which plant (grid), plus page controls on the right
  * (day pager on Today, period on Savings).
@@ -31,33 +59,18 @@ export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls
   /** the URL asked for a plant or client this user can't see; say so instead of silently switching */
   denied?: boolean;
 }) {
-  const byClient = (id: number) => scope.plants.filter((p) => p.client_id === id);
-  const clients: ClientOption[] = scope.clients.map((c) => ({
-    id: c.client_id, name: c.name, initials: initials(c.alias_name || c.name), meta: clientMeta(byClient(c.client_id)), href: clientHref(c),
-    logo: resolveLogoUrl(c.logo_url),
-  }));
-  const plants: PlantOption[] = byClient(client.client_id).map((p) => ({
-    id: p.plant_id,
-    name: p.name,
-    location: p.discom ?? p.state,
-    capacity: p.connected_load ? `${inr(p.connected_load, p.connected_load % 1 ? 2 : 0)} MW` : '—',
-    voltage: p.voltage_level ? p.voltage_level.replace(/_kv$/i, ' kV') : '—',
-    state: p.state,
-    autoTrading: !!p.is_auto_trading_enabled,
-    href: plantHref(p),
-  }));
-  const icon = (n: string, s = 14) => iconSvg(n, s);
+  const opts = scopeOptions(scope, client.client_id);
+  const clients: ClientOption[] = opts.clients.map((c) => ({ ...c, href: clientHref(scope.clients.find((x) => x.client_id === c.id)!) }));
+  const plants: PlantOption[] = opts.plants.map((p) => ({ ...p, href: plantHref(scope.plants.find((x) => x.plant_id === p.id)!) }));
+  const icons = scopeIcons();
   return (
     <>
       {denied ? <div className="ecv-notice ecv-notice--warning" role="status">The link was for a plant your account can’t see. Showing {plant.name} instead.</div> : null}
       <section className="eg-glass ecv-scope" aria-label="Client and plant">
         <div className="ecv-scope__top">
           <div className="ecv-scope__pick">
-            <ClientSwitcher clients={clients} currentId={client.client_id}
-              icons={{ chevron: icon('chevron-down', 16), check: icon('check', 16), search: icon('search', 16) }} />
-            <PlantSwitcher plants={plants} selectedId={plant.plant_id}
-              icons={{ factory: icon('factory', 18), pin: icon('pin', 12), check: icon('check', 16), bolt: icon('bolt', 13), search: icon('search', 16),
-                       chevron: icon('chevron-down', 16) }} />
+            <ClientSwitcher clients={clients} currentId={client.client_id} icons={icons.client} />
+            <PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} />
           </div>
           {controls ? <div className="ecv-scope__controls">{controls}</div> : null}
         </div>

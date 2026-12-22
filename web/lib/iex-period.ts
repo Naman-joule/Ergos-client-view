@@ -11,7 +11,11 @@ export type IexView =
   | { mode: 'day'; from: string; to: string; preset: null; clamped: false }
   | { mode: 'range'; from: string; to: string; preset: IexPreset | null; clamped: boolean; /** Month to date's 'YYYY-MM' */ month?: string };
 
-const isYmd = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const isYmd = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);              // 2026-02-30 parses (as 2 March): compare it back
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
 const one = (v: unknown) => (Array.isArray(v) ? v[0] : v);
 const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
@@ -32,6 +36,7 @@ export function resolveIexView(sp: { date?: unknown; from?: unknown; to?: unknow
     let to = isYmd(t) ? t : end;
     if (to > max) to = max;
     let from = isYmd(f) ? f : addDays(to, -6);
+    if (from > max) from = max;
     if (from > to) [from, to] = [to, from];
     let clamped = false;
     if (days(from, to) > IEX_MAX_DAYS) { from = addDays(to, -(IEX_MAX_DAYS - 1)); clamped = true; }

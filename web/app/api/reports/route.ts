@@ -5,6 +5,8 @@ import { withUser } from '@/lib/db';
 import { statementFilePath } from '@/lib/queries/savings';
 import { REPORT_KINDS, ftpSettings, isReportKind, locateReport, pickCovering, reportFileName } from '@/lib/reports';
 import path from 'node:path/posix';
+import { isDbId } from '@/lib/db-id';
+import { isYmd } from '@/lib/time';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,7 +29,7 @@ export async function GET(req: Request) {
   const plantId = Number(sp.get('plant'));
   const date = sp.get('date') ?? '';
   const kind = sp.get('kind');
-  if (!Number.isInteger(plantId) || plantId <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !isReportKind(kind)) {
+  if (!isDbId(plantId) || !isYmd(date) || !isReportKind(kind)) {
     return text(400, 'Bad request.');
   }
   const spec = REPORT_KINDS[kind];

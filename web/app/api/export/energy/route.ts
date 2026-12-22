@@ -3,6 +3,7 @@ import { withUser } from '@/lib/db';
 import { historyWorkbook } from '@/lib/export';
 import { HISTORY_MAX_DAYS, loadHistory, resolveHistoryPeriod } from '@/lib/queries/history';
 import { istToday } from '@/lib/time';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,7 @@ export async function GET(req: Request) {
 
   const sp = Object.fromEntries(new URL(req.url).searchParams);
   const plantId = Number(sp.plant);
-  if (!Number.isInteger(plantId) || plantId <= 0) return text(400, 'Bad request.');
+  if (!isDbId(plantId)) return text(400, 'Bad request.');
   const period = resolveHistoryPeriod(sp, istToday());        // clamps to HISTORY_MAX_DAYS and to today
 
   const out = await withUser(user.id, async (q) => {

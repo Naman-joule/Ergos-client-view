@@ -17,10 +17,9 @@ import { withLongSheet, type XRow } from './xlsx-stream';
 // reads "-". Colours follow the app: IEX purple, solar green, grid yellow.
 
 /** Solar that feeds a client's plants but whose readings JW doesn't receive: a column on the 15-minute sheet saying
- *  so on that client's rows ('-' on other clients'). `first` puts it before JW's own solar plants. */
-const SOLAR_WITHOUT_DATA: { name: string; clientIds: number[]; first?: boolean }[] = [
-  { name: 'Rooftop solar', clientIds: [1], first: true },   // Haldiram
-  { name: 'Pilibhit plant', clientIds: [1] },
+ *  so on that client's rows ('-' on other clients'). */
+const SOLAR_WITHOUT_DATA: { name: string; clientIds: number[] }[] = [
+  { name: 'Pilibhit plant', clientIds: [1] },   // Haldiram
   { name: 'Netra Renewable Energy Pvt. Ltd.', clientIds: [1] },
 ];
 /** The company that owns each JW solar plant (by plant id), shown above the plant's name in its column's header. */
@@ -160,7 +159,6 @@ function blockSheet(ctx: Ctx, blocks: BlockLine[][] | null, sources: SolarSource
   const without = SOLAR_WITHOUT_DATA.filter((s) => s.clientIds.some((c) => clients.has(c)));
   type SolarCol = { head: string; value: (p: PlantRef, line: BlockLine, k: Map<number, number>) => Fig };
   const solarCols: SolarCol[] = [
-    ...without.filter((s) => s.first).map((s) => ({ head: s.name, value: (p: PlantRef) => (s.clientIds.includes(p.clientId ?? -1) ? null : DASH) })),
     ...ownerGroups(sources).map((g) => ({
       // one owner's solar plants share a column: a plant shows what it takes from any of them
       head: g.length > 1
@@ -171,7 +169,7 @@ function blockSheet(ctx: Ctx, blocks: BlockLine[][] | null, sources: SolarSource
         return !v.length ? DASH : v.some((x) => x == null) ? null : v.reduce<number>((a, x) => a + (x ?? 0), 0);
       },
     })),
-    ...without.filter((s) => !s.first).map((s) => ({ head: s.name, value: (p: PlantRef) => (s.clientIds.includes(p.clientId ?? -1) ? null : DASH) })),
+    ...without.map((s) => ({ head: s.name, value: (p: PlantRef) => (s.clientIds.includes(p.clientId ?? -1) ? null : DASH) })),
   ];
   const W = 20;
   const cols: Col[] = [
