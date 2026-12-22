@@ -38,6 +38,21 @@ test('A65 April 2026: every figure that can be worked out matches the bill', () 
   assert.ok(Math.abs(payable.calc! - 7465330.53) < 1, `payable ${payable.calc}`);
 });
 
+test('a bill that puts FPPA inside the current bill (Sandila) adds up, with the net payable before or after the rebate', () => {
+  // the same figures printed the Sandila way: current bill = charges + FPPA; net payable = current bill − rebate, to the rupee
+  const sandila = { ...header, current_bill_rs: 7535427.53, net_payable_rs: 7465331 };
+  const b = calculateBill(sandila, tod);
+  const byKey = (k: string) => [...b.charges, ...b.details].find((l) => l.key === k)!;
+  assert.equal(byKey('current_bill').status, 'match');
+  assert.equal(byKey('net_payable').status, 'match');
+  assert.equal(b.summary.mismatched, 0);
+  assert.ok(Math.abs(byKey('payable_before_due').calc! - 7465331) < 1);
+  const before = calculateBill({ ...sandila, net_payable_rs: 7535427.53 }, tod);
+  assert.equal(before.summary.mismatched, 0);
+  // the A65 layout is unchanged: FPPA added to the net payable
+  assert.equal(calculateBill({ ...header, current_bill_rs: 7535427.53 + 50000 }, tod).charges.find((l) => l.key === 'current_bill')!.status, 'mismatch');
+});
+
 test('the rate follows from the Normal rate and the ToD %', () => {
   const b = calculateBill(header, tod);
   assert.deepEqual(b.slots.map((s) => s.rate.calc!.toFixed(2)), ['5.78', '6.80', '7.82', '6.80']);

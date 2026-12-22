@@ -316,12 +316,33 @@ def check_reading(r: BillReading, consumption_month: str) -> list[Check]:
         base = r.energy_rs + r.fixed_rs + z(r.minimum_rs) + r.fppa_rs
         exp = base * r.rebate_pct / 100
         add("rebate", _near(exp, abs(r.rebate_rs), 2.0), f"{r.rebate_pct}% × {base:,.2f} = {exp:,.2f}, bill {abs(r.rebate_rs):,.2f}")
+    # Two layouts. PVVNL (A65 and most plants): the current bill leaves FPPA out and the net payable adds it.
+    # Others (Sandila): FPPA is inside the current bill, and the net payable is the current bill + arrears, printed
+    # either before or after the due-date rebate and rounded to the rupee.
+    fppa_inside = False
     if need("current bill", r.current_bill_rs, r.energy_rs, r.fixed_rs, r.ed_rs):
         exp = r.energy_rs + r.fixed_rs + z(r.minimum_rs) + z(r.excess_demand_rs) + r.ed_rs + z(r.low_pf_rs) + z(r.lpsc_rs)
-        add("current bill", _near(exp, r.current_bill_rs, 2.0), f"charges add to {exp:,.2f}, bill {r.current_bill_rs:,.2f}")
+        if _near(exp, r.current_bill_rs, 2.0):
+            add("current bill", True, f"charges add to {exp:,.2f}, bill {r.current_bill_rs:,.2f}")
+        elif r.fppa_rs is not None and _near(exp + r.fppa_rs, r.current_bill_rs, 2.0):
+            fppa_inside = True
+            add("current bill", True, f"charges {exp:,.2f} + FPPA {r.fppa_rs:,.2f} = {exp + r.fppa_rs:,.2f}, "
+                f"bill {r.current_bill_rs:,.2f} (FPPA is inside the current bill on this bill)")
+        else:
+            add("current bill", False, f"charges add to {exp:,.2f}, bill {r.current_bill_rs:,.2f}")
     if need("net payable", r.net_payable_rs, r.current_bill_rs, r.fppa_rs):
-        exp = r.current_bill_rs + r.fppa_rs + z(r.arrear_rs)
-        add("net payable", _near(exp, r.net_payable_rs, 2.0), f"current bill + FPPA + arrears = {exp:,.2f}, bill {r.net_payable_rs:,.2f}")
+        if fppa_inside:
+            exp = r.current_bill_rs + z(r.arrear_rs)
+            after = exp - abs(r.rebate_rs) if r.rebate_rs else None
+            if after is not None and not _near(exp, r.net_payable_rs, 2.0) and _near(after, r.net_payable_rs, 2.0):
+                add("net payable", True, f"current bill + arrears − rebate = {after:,.2f}, bill {r.net_payable_rs:,.2f}")
+            else:
+                add("net payable", _near(exp, r.net_payable_rs, 2.0),
+                    f"current bill + arrears = {exp:,.2f}"
+                    + (f" ({after:,.2f} after the rebate)" if after is not None else "") + f", bill {r.net_payable_rs:,.2f}")
+        else:
+            exp = r.current_bill_rs + r.fppa_rs + z(r.arrear_rs)
+            add("net payable", _near(exp, r.net_payable_rs, 2.0), f"current bill + FPPA + arrears = {exp:,.2f}, bill {r.net_payable_rs:,.2f}")
     return out
 
 

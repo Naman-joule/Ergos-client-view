@@ -317,14 +317,25 @@ export function calculateBill(r: BillCalcReading, todIn: BillCalcTod[], { estima
   const edPct = r.ed_rs === 0 ? 0 : r.ed_pct;
   const edCalc = from([base, edPct], (b, p) => ((b + z(fppa)) * p) / 100);
   const ed = estimated ? edCalc : r.ed_rs ?? edCalc;
-  const currentCalc = from([energy, ed], (e, d) => e + z(fixed) + z(r.minimum_rs) + z(r.excess_demand_rs) + z(r.low_pf_rs) + d + z(r.lpsc_rs));
+  const chargesCalc = from([energy, ed], (e, d) => e + z(fixed) + z(r.minimum_rs) + z(r.excess_demand_rs) + z(r.low_pf_rs) + d + z(r.lpsc_rs));
+  // Two bill layouts. PVVNL (A65 and most plants): the current bill leaves FPPA out and the net payable adds it.
+  // Others (Sandila): FPPA is inside the printed current bill, and the net payable is the current bill + arrears,
+  // printed before or after the due-date rebate. The layout is taken from the printed figures.
+  const near = (a: number | null, b: number | null) => isNum(a) && isNum(b) && Math.abs(a - b) <= 2;
+  const fppaInside = !estimated && isNum(chargesCalc) && isNum(fppa) && !near(chargesCalc, r.current_bill_rs)
+    && near(chargesCalc + fppa, r.current_bill_rs);
+  const currentCalc = fppaInside ? from([chargesCalc, fppa], (c, f) => c + f) : chargesCalc;
   const current = estimated ? currentCalc : r.current_bill_rs ?? currentCalc;
-  const otherAdj = from([fppa], (f) => f + z(r.arrear_rs));
-  const netCalc = from([current, otherAdj], (c, o) => c + o);
-  const net = estimated ? netCalc : r.net_payable_rs ?? netCalc;
+  const otherAdj = fppaInside ? z(r.arrear_rs) : from([fppa], (f) => f + z(r.arrear_rs));
   const rebateCalc = from([base, r.rebate_pct], (b, p) => ((b + z(fppa)) * p) / 100);
   const rebatePrinted = isNum(r.rebate_rs) ? Math.abs(r.rebate_rs) : null;
   const rebate = estimated ? rebateCalc : rebatePrinted ?? rebateCalc;
+  const netBefore = from([current, otherAdj], (c, o) => c + o);
+  // on the FPPA-inside layout the printed net payable may already have the rebate taken off (rounded to the rupee)
+  const netAfterRebate = fppaInside && isNum(netBefore) && isNum(rebate) && rebate > 0
+    && !near(netBefore, r.net_payable_rs) && near(netBefore - rebate, r.net_payable_rs);
+  const netCalc = netAfterRebate ? from([netBefore, rebate], (n, b) => n - b) : netBefore;
+  const net = estimated ? netCalc : r.net_payable_rs ?? netCalc;
 
   const arrears = [line('arrear', 'Total arrear', 'rs', r.arrear_rs, null, '')];
   const charges = [
@@ -336,18 +347,22 @@ export function calculateBill(r: BillCalcReading, todIn: BillCalcTod[], { estima
     line('ed', `Electricity duty${isNum(edPct) ? ` @${edPct}%` : ''}`, 'rs', r.ed_rs, edCalc, `${edPct ?? '?'}% × (energy + fixed + minimum + FPPA)`),
     line('low_pf', 'Low power factor surcharge', 'rs', r.low_pf_rs, null, ''),
     line('lpsc', 'Late payment surcharge', 'rs', r.lpsc_rs, null, ''),
-    line('current_bill', 'Current bill amount', 'rs', r.current_bill_rs, currentCalc,
-      'energy + fixed + minimum + excess demand + ED + low PF + late payment; FPPA is not in it, but added to the net payable'),
+    line('current_bill', 'Current bill amount', 'rs', r.current_bill_rs, currentCalc, fppaInside
+      ? 'energy + fixed + minimum + excess demand + ED + low PF + late payment + FPPA; on this bill FPPA is inside the current bill'
+      : 'energy + fixed + minimum + excess demand + ED + low PF + late payment; FPPA is not in it, but added to the net payable'),
   ];
   const adjustments = [
     line('fppa', `FPPA surcharge${isNum(r.fppa_pct) ? ` @${r.fppa_pct}%` : ''}`, 'rs', r.fppa_rs, fppaCalc, `${r.fppa_pct ?? '?'}% × (energy + fixed + minimum)`),
   ];
   const details = [
-    line('other_adjustment', 'Other adjustment (FPPA surcharges + arrears)', 'rs', null, otherAdj, 'FPPA + total arrear'),
-    line('net_payable', 'Net payable amount', 'rs', r.net_payable_rs, netCalc, 'current bill amount + other adjustment'),
+    line('other_adjustment', fppaInside ? 'Other adjustment (arrears)' : 'Other adjustment (FPPA surcharges + arrears)', 'rs', null, otherAdj,
+      fppaInside ? 'total arrear (FPPA is already in the current bill)' : 'FPPA + total arrear'),
+    line('net_payable', 'Net payable amount', 'rs', r.net_payable_rs, netCalc,
+      netAfterRebate ? 'current bill amount + other adjustment − due date rebate' : 'current bill amount + other adjustment'),
     line('rebate', `Due date rebate${isNum(r.rebate_pct) ? ` @${r.rebate_pct}%` : ''}`, 'rs', rebatePrinted, rebateCalc,
       `${r.rebate_pct ?? '?'}% × (energy + fixed + minimum + FPPA)`),
-    line('payable_before_due', 'Amount payable before due date', 'rs', null, from([net, rebate], (n, b) => n - b), 'net payable − due date rebate'),
+    line('payable_before_due', 'Amount payable before due date', 'rs', null, netAfterRebate ? net : from([net, rebate], (n, b) => n - b),
+      netAfterRebate ? 'the net payable: the rebate is already taken off on this bill' : 'net payable − due date rebate'),
   ];
 
   // the calculation behind each charge and the values it takes, for the hover
@@ -363,12 +378,21 @@ export function calculateBill(r: BillCalcReading, todIn: BillCalcTod[], { estima
   w(charges, 'ed', isNum(edCalc) && W(`Electricity duty = ED % × (energy + fixed${withMin} + FPPA)`, [['ED %', pc(edPct)], ...baseIn, ['FPPA', rs(fppa)]], rs(edCalc)));
   const parts = [['Energy charges', energy], ['Fixed charges', fixed], ['Minimum charges', r.minimum_rs], ['Excess demand charges', r.excess_demand_rs],
     ['Electricity duty', ed], ['Low power factor surcharge', r.low_pf_rs], ['Late payment surcharge', r.lpsc_rs]] as const;
-  w(charges, 'current_bill', isNum(currentCalc) && W('Current bill = the charges above, added up (FPPA isn’t in it)',
-    parts.filter(([, v], i) => i < 1 || z(v)).map(([n, v]) => [n, rs(v)]), rs(currentCalc)));
-  w(details, 'other_adjustment', isNum(otherAdj) && W('Other adjustment = FPPA + total arrear', [['FPPA', rs(fppa)], ['Total arrear', rs(z(r.arrear_rs))]], rs(otherAdj)));
-  w(details, 'net_payable', isNum(netCalc) && W('Net payable = current bill + other adjustment', [['Current bill amount', rs(current)], ['Other adjustment', rs(otherAdj)]], rs(netCalc)));
+  w(charges, 'current_bill', isNum(currentCalc) && (fppaInside
+    ? W('Current bill = the charges above + FPPA (this bill puts FPPA inside the current bill)',
+      [...parts.filter(([, v], i) => i < 1 || z(v)).map(([n, v]) => [n, rs(v)] as [string, string]), ['FPPA', rs(fppa)]], rs(currentCalc))
+    : W('Current bill = the charges above, added up (FPPA isn’t in it)',
+      parts.filter(([, v], i) => i < 1 || z(v)).map(([n, v]) => [n, rs(v)]), rs(currentCalc))));
+  w(details, 'other_adjustment', isNum(otherAdj) && (fppaInside
+    ? W('Other adjustment = total arrear (FPPA is already in the current bill)', [['Total arrear', rs(z(r.arrear_rs))]], rs(otherAdj))
+    : W('Other adjustment = FPPA + total arrear', [['FPPA', rs(fppa)], ['Total arrear', rs(z(r.arrear_rs))]], rs(otherAdj))));
+  w(details, 'net_payable', isNum(netCalc) && (netAfterRebate
+    ? W('Net payable = current bill + other adjustment − due date rebate', [['Current bill amount', rs(current)], ['Other adjustment', rs(otherAdj)], ['Due date rebate', rs(rebate)]], rs(netCalc))
+    : W('Net payable = current bill + other adjustment', [['Current bill amount', rs(current)], ['Other adjustment', rs(otherAdj)]], rs(netCalc))));
   w(details, 'rebate', isNum(rebateCalc) && W(`Rebate = rebate % × (energy + fixed${withMin} + FPPA)`, [['Rebate %', pc(r.rebate_pct)], ...baseIn, ['FPPA', rs(fppa)]], rs(rebateCalc)));
-  w(details, 'payable_before_due', isNum(net) && isNum(rebate) && W('Payable before due date = net payable − rebate', [['Net payable', rs(net)], ['Due date rebate', rs(rebate)]], rs(net - rebate)));
+  w(details, 'payable_before_due', isNum(net) && isNum(rebate) && (netAfterRebate
+    ? W('Payable before due date = the net payable (the rebate is already taken off)', [['Net payable', rs(net)]], rs(net))
+    : W('Payable before due date = net payable − rebate', [['Net payable', rs(net)], ['Due date rebate', rs(rebate)]], rs(net - rebate))));
   w(arrears, 'arrear', isNum(r.arrear_rs) && W('As printed on the bill', [], rs(r.arrear_rs)));
   for (const l of [...charges, ...adjustments]) if (!l.working && l.calc == null && isNum(l.printed)) l.working = W('As printed on the bill', [], rs(l.printed));
 

@@ -39,6 +39,29 @@ class ChecksTest(unittest.TestCase):
                   "TOD-1 billable", "TOD-3 amount", "Σ oa_periphery_kwh"):
             self.assertIn(n, names)
 
+    def test_fppa_inside_current_bill(self):
+        # Sandila's layout (bill 7191 of 8 Dec 2026, Nov 2026 consumption): the current bill already has FPPA in it,
+        # and the net payable is the current bill less the due-date rebate, rounded to the rupee
+        r = a65_aug_2026()
+        r.energy_rs, r.fixed_rs, r.ed_rs, r.minimum_rs = 3273048.76, 522000.00, 275178.99, 0
+        r.fppa_rs, r.current_bill_rs, r.rebate_rs, r.net_payable_rs, r.arrear_rs = -125995.62, 3944232.12, 36690.53, 3907542.00, None
+        by = {c.name: c for c in check_reading(r, "2026-08")}
+        self.assertTrue(by["current bill"].ok, by["current bill"].detail)
+        self.assertIn("FPPA is inside", by["current bill"].detail)
+        self.assertTrue(by["net payable"].ok, by["net payable"].detail)
+        r.net_payable_rs = r.current_bill_rs                    # printed before the rebate: also adds up
+        by = {c.name: c for c in check_reading(r, "2026-08")}
+        self.assertTrue(by["net payable"].ok, by["net payable"].detail)
+        r.net_payable_rs = 2832881.00                           # an unread arrear or credit: still needs review
+        by = {c.name: c for c in check_reading(r, "2026-08")}
+        self.assertFalse(by["net payable"].ok)
+
+    def test_current_bill_matching_neither_layout_fails(self):
+        r = a65_aug_2026()
+        r.current_bill_rs += 50000
+        bad = {c.name for c in check_reading(r, "2026-08") if not c.ok}
+        self.assertIn("current bill", bad)
+
     def test_misread_figure_fails(self):
         r = a65_aug_2026()
         r.tod[1].billable_kvah = 210607.703          # one digit misread
