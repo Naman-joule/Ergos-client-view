@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
  * out of view, so the date, range and plant controls are always one tap away. It sits in a zero-height sticky
  * track, so it never pushes content; hidden, it's inert and out of the accessibility tree.
  */
-export function StickyBar({ title, children }: { title: ReactNode; children: ReactNode }) {
+export function StickyBar({ title, plant, children }: { title: ReactNode; plant?: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(false);
   useEffect(() => {
@@ -20,7 +20,7 @@ export function StickyBar({ title, children }: { title: ReactNode; children: Rea
   return (
     <div ref={ref} className={`ecv-stick${on ? ' is-on' : ''}`} aria-hidden={!on} inert={!on}>
       <div className="ecv-stick__bar eg-glass" role="region" aria-label="Date and plant">
-        <b className="ecv-stick__title">{title}</b>
+        {plant ? <div className="ecv-stick__plant">{plant}</div> : <b className="ecv-stick__title">{title}</b>}
         <div className="ecv-stick__controls">{children}</div>
         <button type="button" className="eg-icon-btn eg-icon-btn--sm ecv-stick__top" aria-label="Back to top"
           onClick={() => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}>

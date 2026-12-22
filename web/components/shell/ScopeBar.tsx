@@ -76,9 +76,11 @@ export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls
         </div>
         {below}
       </section>
-      {sticky || controls || below ? (
-        <StickyBar title={<>{plant.name}<small>{client.alias_name || client.name}</small></>}>{sticky ?? controls ?? below}</StickyBar>
-      ) : null}
+      {/* the compact bar carries the plant switcher too, so the plant can be changed from anywhere on the page */}
+      <StickyBar title={<>{plant.name}<small>{client.alias_name || client.name}</small></>}
+        plant={<PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} />}>
+        {sticky ?? controls ?? below}
+      </StickyBar>
     </>
   );
 }

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
-import { rememberedScope } from '@/lib/remembered';
+import { rememberedMonth, rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
@@ -26,6 +26,7 @@ import { MonthPicker } from '@/components/shell/MonthPicker';
 import { Chip } from '@/components/ui/Chip';
 import { Empty } from '@/components/ui/Empty';
 import { Folder, Sheet } from '@/components/ui/Folder';
+import { MonthChain, billChainSteps } from '@/components/widgets/savings/MonthChain';
 import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
 import { Track } from '@/components/ui/Track';
@@ -54,11 +55,13 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const today = istToday();
   const current = today.slice(0, 7);
   const next = addMonths(current, 1);
-  const askedMonth = one(sp.month);
+  // the month in the URL, else the one picked last on a month page (cookie, see middleware.ts), else this month
+  const askedMonth = one(sp.month) ?? await rememberedMonth();
   const selectedMonth = isYm(askedMonth) && askedMonth <= next ? askedMonth : current;
   const isCurrent = selectedMonth === current;
   const isNext = selectedMonth === next;
-  const keepMonth = !isCurrent ? selectedMonth : null;
+  // every link keeps the month, so the cookie follows the choice even when it is this month
+  const keepMonth = selectedMonth;
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -162,7 +165,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const monthOptions = monthList.map((m) => ({
     month: m,
     label: monthLabel(m),
-    href: href('/', { client: sel.client.client_id, plant: sel.plant.plant_id, month: m !== current ? m : null }),
+    href: href('/', { client: sel.client.client_id, plant: sel.plant.plant_id, month: m }),
   }));
   const scopeBar = (
     <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
@@ -186,6 +189,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
       <div className="ecv-ov-top">
         {canSavings ? (
+          <div className="ecv-month-card">
           <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">{isNext ? 'Projected savings' : 'Realised savings'}</h2>
@@ -212,6 +216,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                   : `No UPSLDC energy account has been loaded for ${monthLabel(lastOa)}, so there is no ${billLabel} bill to show.`}</p>
             )}
           </Folder>
+          <MonthChain plain steps={billChainSteps(selectedMonth)} />
+          </div>
         ) : null}
 
         {canEnergy ? (

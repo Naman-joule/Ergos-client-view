@@ -10,3 +10,12 @@ export async function rememberedScope(): Promise<{ client?: string; plant?: stri
   const m = /^(\d+):(\d+)$/.exec(v);
   return m ? { client: m[1], plant: m[2] } : {};
 }
+
+/** Cookie with the bill month last picked on Overview, Savings, Billing or Energy ('YYYY-MM'), set by middleware.ts. */
+export const MONTH_COOKIE = 'ecv_month';
+
+/** The month the user last picked (YYYY-MM), so the other month pages open on it too; undefined if none. */
+export async function rememberedMonth(): Promise<string | undefined> {
+  const v = (await cookies()).get(MONTH_COOKIE)?.value ?? '';
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : undefined;
+}

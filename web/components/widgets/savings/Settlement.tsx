@@ -14,7 +14,7 @@ import { Folder, Sheet } from '../../ui/Folder';
 import { Icon } from '../../ui/Icon';
 import { Track } from '../../ui/Track';
 import { InfoTip } from '../../ui/InfoTip';
-import { MonthChain } from './MonthChain';
+import { MonthChain, billChainSteps } from './MonthChain';
 import { periodTariff } from '@/lib/realised-bill';
 
 const mwh = (v: number | null) => (v == null ? '—' : inr(v, 3));
@@ -60,9 +60,21 @@ const Mono = ({ children }: { children: ReactNode }) => <span className="ecv-inf
  *                              + CSS ₹0.49 × A × (1 − STU) × (1 − wheeling), UPSLDC's settled inter-state units)
  * Each figure's working shows on hover of its ⓘ.
  */
-export function Settlement({ rows, bill, consumption, plantName, inputs }: {
+export function Settlement({ rows, bill, consumption, plantName, inputs, showChain = true, showDaily = true, showUnits = true, showBar = true, showFppa = true, showTodChips = true }: {
   rows: EnergyAccountRow[]; bill: string; consumption: { from: string; to: string }; plantName: string;
   inputs: RealisedInputs | null;
+  /** the month chain under the folder; the review page draws its own at the top */
+  showChain?: boolean;
+  /** the 'Total IEX cost incl. CSS, by day' card */
+  showDaily?: boolean;
+  /** the settled units, STU loss and wheeling loss tiles */
+  showUnits?: boolean;
+  /** the 'Where the final grid cost went' bar at the top of 'How the savings add up' */
+  showBar?: boolean;
+  /** the 'FPPA' chip in the breakdown card's header */
+  showFppa?: boolean;
+  /** the 'Settled … MWh' and 'UPSLDC · Version' chips in the time-of-day card's header */
+  showTodChips?: boolean;
 }) {
   const version = rows.find((r) => r.report_version != null)?.report_version;
   const lines = rows.map((r) => ({ r, s: settle(n(r.total_share_mwh)) }));
@@ -95,7 +107,6 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
   const tariffFrom = inputs?.tariffFrom ? monthLabel(inputs.tariffFrom) : null;
   const todMonth = inputs ? monthLabel(inputs.todMonth) : useMonth;
   const mixedPeriods = rows.filter((_, i) => tariffs[i]!.mixed).map((r) => periodLabel(r.time_period));
-  const issueShort = todMonth.split(' ')[0];
   const fp = inputs?.fppa;
   const fppaFrom = fp?.from ? monthLabel(fp.from) : null;
   const fppaSource = !fp ? null
@@ -127,6 +138,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
   return (
     <>
       <div className="ecv-settle-row">
+        <div className="ecv-month-card">
         <Folder sheets={<Sheet kicker="MWh settled"><b>{mwh(t.settled)}</b></Sheet>}>
           <div className="eg-folder__head">
             <h2 className="eg-folder__title ecv-settle-title">Realised savings
@@ -156,19 +168,16 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
                 : <>Final grid {rs(sv.finalGridCostRs)} − solar {rs(sv.solarCostRs)} − IEX {rs(iexCost)}</>}
             </p>
           </div>
-          <MonthChain steps={[
-            { kicker: 'OA month', month: useMonth, note: `${formatRange(consumption.from, consumption.to)} · power drawn` },
-            { kicker: 'Consumption month', month: billMonth, note: `DISCOM bill that settles ${useShort}` },
-            { kicker: 'Bill issued', month: todMonth, note: `${issueShort}’s ToD slots and rates` },
-          ]} />
           {sv.finalGridCostRs
             ? <Track value={paidRs / sv.finalGridCostRs}
                 left={`Paid ${rs(paidRs)}`} leftNote="Solar and IEX"
                 right={`Final grid ${rs(sv.finalGridCostRs)}`} rightNote="What the DISCOM would have billed" />
             : null}
         </Folder>
+        {showChain ? <MonthChain plain steps={billChainSteps(bill)} /> : null}
+        </div>
 
-        <div className="ecv-tiles ecv-tiles--stack">
+        {showUnits ? <div className="ecv-tiles ecv-tiles--stack">
           <div className="eg-stat" data-series="iex">
             <div className="eg-stat__top">
               <span className="eg-stat__label">Settled units
@@ -208,14 +217,14 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
             <div className="eg-stat__value">−{mwh(t.wheelingLoss)}<span className="eg-stat__unit">MWh</span></div>
             <div className="eg-stat__foot"><span>DISCOM network · leaves {mwh(t.settled)}</span></div>
           </div>
-        </div>
+        </div> : null}
       </div>
 
       <Card title="How the savings add up"
         sub={`${plantName} · grid at ${tariffFrom ?? todMonth}’s DISCOM ToD rates (bill issued ${todMonth}; tariff master), FPPA for ${tariffMonth} · solar and IEX for ${useMonth}`}
-        actions={<Chip tone={fp && fp.source !== 'plant' && fp.source !== 'master' ? 'warning' : 'default'}>FPPA {fppa}</Chip>}
+        actions={showFppa ? <Chip tone={fp && fp.source !== 'plant' && fp.source !== 'master' ? 'warning' : 'default'}>FPPA {fppa}</Chip> : undefined}
         className="ecv-sv-card">
-        {sv.finalGridCostRs && sv.savingsRs != null ? (
+        {showBar && sv.finalGridCostRs && sv.savingsRs != null ? (
           <div className="ecv-split">
             <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
             <div className="ecv-split__bar" role="img"
@@ -410,7 +419,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
         </div>
       </Card>
 
-      {ob && (ob.days.length || ob.missing.length) ? (
+      {showDaily && ob && (ob.days.length || ob.missing.length) ? (
         <Card title="Total IEX cost incl. CSS, by day"
           sub={`${plantName} · OA month ${useMonth} · ${sourcesNote}`}
           actions={<Chip tone="accent">Total incl. CSS {rs(iexCost)}</Chip>}>
@@ -493,10 +502,10 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
 
       <Card title="Settled units by time of day"
         sub={`${plantName} · OA month ${useMonth} · Consumption month ${billMonth}`}
-        actions={<>
+        actions={showTodChips ? <>
           <Chip tone="accent">Settled {mwh(t.settled)} MWh</Chip>
           {version != null ? <Chip>UPSLDC · Version {version}</Chip> : null}
-        </>}>
+        </> : undefined}>
         <div className="ecv-table-wrap ecv-settle-table">
           <table className="ecv-table">
             <thead>
@@ -551,7 +560,6 @@ export function Settlement({ rows, bill, consumption, plantName, inputs }: {
             </tfoot>
           </table>
         </div>
-        <p className="ecv-footnote ecv-muted ecv-settle-note">From UPSLDC’s monthly open-access energy account for {useMonth} (ToD-wise transactions). Hover any ⓘ for the formula and the numbers behind it.</p>
       </Card>
     </>
   );

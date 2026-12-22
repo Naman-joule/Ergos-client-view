@@ -1,6 +1,6 @@
 import { requireUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
-import { rememberedScope } from '@/lib/remembered';
+import { rememberedMonth, rememberedScope } from '@/lib/remembered';
 import { lastReading } from '@/lib/queries/plant-load';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
@@ -42,7 +42,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     const sel = resolveSelection(scope, { client: sp.client, plant: sp.plant }, await rememberedScope());
     const lag = await syncLagMinutes(q);
     if (!sel) return { scope, sel: null, lag } as const;
-    const billMonth = isYm(sp.bill) ? sp.bill : isYm(sp.month) ? sp.month : null;
+    // the bill in the URL, else the month picked last on a month page (cookie, see middleware.ts)
+    const billMonth = isYm(sp.bill) ? sp.bill : isYm(sp.month) ? sp.month : (await rememberedMonth()) ?? null;
     const [loaded, discom, dataTo] = await Promise.all([
       loadSpec(q, sel.client.client_id),
       loadDiscomBill(q, sel.plant.plant_id, billMonth),

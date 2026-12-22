@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { SESSION_COOKIE, verifySession } from './lib/session';
 
+const MONTH_COOKIE = 'ecv_month';
+const MONTH_PAGES = new Set(['/', '/savings', '/billing', '/energy', '/savings-bill']);
+
 export async function middleware(req: NextRequest) {
   const id = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (id) {
@@ -10,6 +13,11 @@ export async function middleware(req: NextRequest) {
     const c = req.nextUrl.searchParams.get('client'), p = req.nextUrl.searchParams.get('plant');
     if (c && p && /^\d+$/.test(c) && /^\d+$/.test(p) && !req.nextUrl.pathname.startsWith('/api/')) {
       res.cookies.set('ecv_scope', `${c}:${p}`, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 30 * 86400 });
+    }
+    // and the bill month picked on the pages that share one (Overview, Savings, Billing, Energy), so they open on it too
+    const month = req.nextUrl.searchParams.get('month') ?? req.nextUrl.searchParams.get('bill');
+    if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && MONTH_PAGES.has(req.nextUrl.pathname)) {
+      res.cookies.set(MONTH_COOKIE, month, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 30 * 86400 });
     }
     return res;
   }

@@ -20,8 +20,10 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
  * be picked, since the page falls back to another month for one it doesn't have. Picking a month submits the form
  * with `name=YYYY-MM` (and the `params` as hidden fields), so the page loads that month.
  */
-export function MonthCalendar({ name, value, options, params, label }: {
+export function MonthCalendar({ name, value, options, params, label, action = '/billing#discom-bill' }: {
   name: string; value: string; options: MonthOption[]; params: Record<string, string | number>; label: string;
+  /** where the picked month goes: the page the calendar sits on */
+  action?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -74,7 +76,7 @@ export function MonthCalendar({ name, value, options, params, label }: {
         <Icon name="chevron-down" size={14} />
       </button>
       {open && pos ? createPortal(
-        <form ref={panel} id={panelId} method="get" action="/billing#discom-bill" role="dialog" aria-label={label}
+        <form ref={panel} id={panelId} method="get" action={action} role="dialog" aria-label={label}
           className="ecv-mcal__panel" style={{ top: pos.top, left: pos.left, width: PANEL_W }}>
           {Object.entries(params).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <div className="ecv-mcal__year">

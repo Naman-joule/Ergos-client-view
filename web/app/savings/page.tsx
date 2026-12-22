@@ -1,6 +1,6 @@
 import { requireUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
-import { rememberedScope } from '@/lib/remembered';
+import { rememberedMonth, rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { latestStatementDate, loadBillMonth } from '@/lib/queries/savings';
 import { syncLagMinutes } from '@/lib/queries/sync';
@@ -30,7 +30,8 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const today = istToday();
   const current = today.slice(0, 7);
-  const asked = resolveBillMonth(sp, today);
+  // the bill in the URL, else the month picked last on a month page (cookie, see middleware.ts); a from= date wins
+  const asked = resolveBillMonth({ ...sp, bill: sp.bill ?? (sp.from ? undefined : await rememberedMonth()) }, today);
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -85,7 +86,8 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   // Switching plant or client keeps the tab, and on Realised a bill the user picked.
   const keep: Record<string, string> = projected ? { view: 'projected' } : asked.explicit ? { bill: asked.bill } : {};
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
-  const realisedHref = (b?: string) => href('/savings', { ...base, bill: b && b !== current ? b : null });
+  // a picked bill is always written in the link (even this month's), so the month choice sticks
+  const realisedHref = (b?: string) => href('/savings', { ...base, bill: b ?? null });
   const latestBill = latest ? billOfTrade(latest) : null;
   const latestHref = latestBill ? (latestBill > current ? href('/savings', { ...base, view: 'projected' }) : realisedHref(latestBill)) : null;
   const accountBill = latestAccount ? billOfTrade(`${latestAccount}-01`) : null;

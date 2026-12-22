@@ -6,9 +6,9 @@ import { isInternal } from '@/lib/audience';
 import { lastReading } from '@/lib/queries/plant-load';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
-import { HISTORY_MAX_DAYS, daysBetween, loadHistory, resolveHistoryPeriod, type HistoryDay } from '@/lib/queries/history';
+import { HISTORY_MAX_DAYS, daysBetween, loadHistory, resolveHistoryPeriod } from '@/lib/queries/history';
 import { loadSpec } from '@/lib/dashboard/load';
-import { blockEnd, currentBlock, formatDate, formatDayMonth, formatRange, formatWeekday, istToday } from '@/lib/time';
+import { blockEnd, currentBlock, formatDayMonth, formatRange, istToday } from '@/lib/time';
 import { inr, mwhValue } from '@/lib/format';
 import { href, type SP } from '@/lib/page-params';
 import { Shell } from '@/components/shell/Shell';
@@ -53,14 +53,11 @@ export async function RangeView({ sp }: { sp: SP }) {
   const t = data.totals;
   const range = formatRange(period.from, period.to);
   // Month to date keeps its month (only when it isn't the current one, so the plain link stays the default)
-  const pastMonth = period.month && period.month !== today.slice(0, 7) ? period.month : null;
   const keep: Record<string, string> = period.preset
-    ? { preset: period.preset, ...(pastMonth ? { month: pastMonth } : {}) }
+    ? { preset: period.preset, ...(period.month ? { month: period.month } : {}) }
     : { from: period.from, to: period.to };
   const nDays = daysBetween(period.from, period.to);
 
-  // daily table, newest first
-  const rows = [...data.days].reverse();
   const hidden = [...(data.hasSolar ? [] : ['solar', 'surplus'] as const), ...(data.hasBank ? [] : ['bank'] as const)];
 
   return (
@@ -79,7 +76,7 @@ export async function RangeView({ sp }: { sp: SP }) {
             {period.preset === 'mtd' && period.month ? (
               <MonthPicker month={period.month} options={monthChoices(today).map((m) => ({
                 month: m, label: monthLabel(m),
-                href: href('/energy', { client: sel.client.client_id, plant: sel.plant.plant_id, preset: 'mtd', month: m !== today.slice(0, 7) ? m : null }),
+                href: href('/energy', { client: sel.client.client_id, plant: sel.plant.plant_id, preset: 'mtd', month: m }),
               }))} />
             ) : (
               <div className="eg-row">
@@ -122,68 +119,8 @@ export async function RangeView({ sp }: { sp: SP }) {
                 ({ date, blocks, demandKwh, iexKwh, solarUsedKwh, bankKwh, gridKwh, surplusKwh }))} />
           </Card>
         </WidgetCell>
-
-        <WidgetCell span="full" type="history.table">
-          <Card title="Daily" sub={`${sel.plant.name} · ${range} · energy in kWh`}
-            actions={
-              <a className="ecv-sheet ecv-sheet--excel ecv-export" download
-                href={`/api/export/energy?plant=${sel.plant.plant_id}&from=${period.from}&to=${period.to}`}
-                title="Excel workbook: Block-wise, Day-wise and ToD-wise sheets">
-                <Icon name="download" size={14} />Download Excel
-              </a>}>
-            <div className="ecv-table-wrap">
-              <table className="ecv-table">
-                <thead>
-                  <tr>
-                    <th>Date</th><th className="num">Demand</th><th className="num">Power exchange</th><th className="num">Solar used</th>
-                    {data.hasBank ? <th className="num">Banking</th> : null}<th className="num">Grid</th>
-                    {data.hasSolar ? <th className="num">Surplus solar</th> : null}
-                    <th className="num">Peak kW</th><th className="num">IEX landed ₹/kWh</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((d) => <DayRow key={d.date} d={d} bank={data.hasBank} solar={data.hasSolar} today={today} />)}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td>Total · {t.daysWithData} day{t.daysWithData === 1 ? '' : 's'}</td>
-                    <td className="num">{inr(t.demandKwh)}</td><td className="num">{inr(t.iexKwh)}</td><td className="num">{inr(t.solarUsedKwh)}</td>
-                    {data.hasBank ? <td className="num">{inr(t.bankKwh)}</td> : null}<td className="num">{inr(t.gridKwh)}</td>
-                    {data.hasSolar ? <td className="num">{inr(t.surplusKwh)}</td> : null}
-                    <td className="num">{t.peakKw ? inr(Math.round(t.peakKw)) : '—'}</td>
-                    <td className="num">{t.landedRate != null ? t.landedRate.toFixed(4) : '—'}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </Card>
-        </WidgetCell>
       </WidgetGrid>
     </Shell>
-  );
-}
-
-function DayRow({ d, bank, solar, today }: { d: HistoryDay; bank: boolean; solar: boolean; today: string }) {
-  if (!d.blocks) {
-    return (
-      <tr className="ecv-row--empty">
-        <td className="nowrap">{formatDate(d.date)}</td>
-        <td colSpan={6 + (bank ? 1 : 0) + (solar ? 1 : 0)} className="eg-muted">No meter data</td>
-      </tr>
-    );
-  }
-  return (
-    <tr>
-      <td className="nowrap" title={formatWeekday(d.date)}>{formatDate(d.date)}{d.date === today ? <> <Chip tone="accent">So far</Chip></> : null}</td>
-      <td className="num">{inr(d.demandKwh)}</td>
-      <td className="num">{inr(d.iexKwh)}</td>
-      <td className="num">{inr(d.solarUsedKwh)}</td>
-      {bank ? <td className="num">{inr(d.bankKwh)}</td> : null}
-      <td className="num">{inr(d.gridKwh)}</td>
-      {solar ? <td className="num">{inr(d.surplusKwh)}</td> : null}
-      <td className="num" title={d.peakBlock ? `at ${blockEnd(d.peakBlock)}` : undefined}>{inr(Math.round(d.peakKw))}</td>
-      <td className="num">{d.landedRate != null ? d.landedRate.toFixed(4) : '—'}</td>
-    </tr>
   );
 }
 
