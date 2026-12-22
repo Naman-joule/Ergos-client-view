@@ -5,10 +5,16 @@
 #   docker compose logs -f              # logs
 #
 # Settings: nl_service/.env (gitignored), the same file the service reads outside Docker.
-# The database container (ergos-client-view-db) is on Docker's default bridge network, where containers can't
-# reach each other by name, but its port is published on the host (5452). So this container reaches it through
-# the host: in nl_service/.env,
-#   NL_DATABASE_URL=postgresql://nl_service:<password>@host.docker.internal:5452/<db>
+#
+# Database: this container and the database container share the Docker network `ergos-net`, so the service reaches
+# it by name, independent of the database's published port (which can then be closed to the internet):
+#   NL_DATABASE_URL=postgresql://nl_service:<password>@ergos-client-view-db:5432/<db>
+# One-time setup on the server:
+#   docker network create ergos-net
+#   docker network connect ergos-net ergos-client-view-db     # live, no restart; kept across restarts
+# If ergos-client-view-db is ever re-created (docker rm / run, or compose recreating it), connect it again, or add
+# ergos-net to wherever that container is defined.
+#
 # The service listens on the host's 127.0.0.1:18090 only; nginx on the host proxies the public HTTPS domain to it.
 services:
   nl-service:
@@ -18,9 +24,13 @@ services:
     env_file: .env
     ports:
       - "127.0.0.1:18090:8090"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # the Docker host, from inside the container
+    networks:
+      - ergos-net
     restart: unless-stopped
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+networks:
+  ergos-net:
+    external: true
