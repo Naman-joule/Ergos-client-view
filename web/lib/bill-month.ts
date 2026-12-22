@@ -66,9 +66,10 @@ export function resolveBillMonth(sp: { view?: unknown; bill?: unknown; from?: un
   if (one(sp.view) === 'projected') return billFor('projected', addMonths(current, 1), today);
   const asked = one(sp.bill);
   const from = one(sp.from);
-  let bill = isYm(asked) ? asked : isYmd(from) ? billOfTrade(from) : null;
+  // a date years ahead would make a bill month past 9999 ("+010000"), which the month arithmetic can't read
+  let bill = isYm(asked) ? asked : isYmd(from) && from <= today ? billOfTrade(from) : null;
   const explicit = bill !== null;
-  if (!bill || bill > current) bill = current;
+  if (!bill || bill > current || bill < '2000-01') bill = current;
   return billFor('realised', bill, today, explicit);
 }
 

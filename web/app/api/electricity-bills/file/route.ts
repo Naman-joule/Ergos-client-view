@@ -2,6 +2,7 @@ import { currentUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
 import { billFileName, isBillPath, type BillType } from '@/lib/electricity-bill';
 import { billStore } from '@/lib/electricity-bill-ftp';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
   if (!user.permissions.has('view_billing')) return text(403, 'You do not have access to bills.');
   const sp = new URL(req.url).searchParams;
   const id = Number(sp.get('id'));
-  if (!Number.isSafeInteger(id) || id <= 0) return text(400, 'Bad request.');
+  if (!isDbId(id)) return text(400, 'Bad request.');
 
   const [row] = await withUser(user.id, (q) => q<{ plant_id: number; seq: number; file_path: string; content_type: BillType; month: string; plant: string }>(
     `SELECT b.plant_id, b.seq, b.file_path, b.content_type, to_char(b.bill_month, 'YYYY-MM') AS month, p.name AS plant

@@ -107,3 +107,10 @@ test('days without rates, volume or grid cost are left as ergOS has them', () =>
   const out = repriceRows(rows, rates({ '2026-11-03': { trade: 8, bill: 9 }, '2026-11-04': { trade: null, bill: 9 } }));
   assert.deepEqual(out, rows);
 });
+
+test('far-off dates in the URL fall back to the current bill instead of failing', () => {
+  for (const sp of [{ from: '9999-12-31', to: '9999-12-31' }, { from: '2099-01-01' }, { bill: '0000-01' }, { bill: '1899-12' }, { from: '0001-01-01' }]) {
+    const bm = resolveBillMonth(sp, TODAY);
+    assert.equal(bm.bill, TODAY.slice(0, 7), JSON.stringify(sp));
+  }
+});

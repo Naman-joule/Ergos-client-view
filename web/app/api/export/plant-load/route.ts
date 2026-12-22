@@ -4,6 +4,7 @@ import { plantLoadWorkbook } from '@/lib/export';
 import { loadScope } from '@/lib/queries/scope';
 import { loadMonthlyLoadReport } from '@/lib/queries/plant-load';
 import { istToday } from '@/lib/time';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
   const clientId = Number(sp.get('client'));
   let from = sp.get('from'), to = sp.get('to');
   const today = istToday();
-  if (!Number.isInteger(clientId) || clientId <= 0 || !isMonth(from) || !isMonth(to)) return text(400, 'Bad request.');
+  if (!isDbId(clientId) || !isMonth(from) || !isMonth(to)) return text(400, 'Bad request.');
   if (from > to) [from, to] = [to, from];
   if (to > today.slice(0, 7)) to = today.slice(0, 7);
   if (from > to) return text(400, 'The period is in the future.');

@@ -12,6 +12,8 @@ export interface PlantOption {
   state: string;
   autoTrading: boolean;
   href: string;
+  /** a short status shown in the list, e.g. a plan's state on the Planning pages */
+  tag?: { text: string; tone?: 'ok' | 'warn' };
 }
 
 type Icons = Record<'factory' | 'pin' | 'check' | 'bolt' | 'search' | 'chevron', string>;
@@ -128,7 +130,7 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
                           <span className="eg-plant__icon ecv-option__icon"><Ico svg={icons.factory} /></span>
                           <span className="ecv-option__text">
                             <b>{p.name}</b>
-                            <small>{p.location}{p.autoTrading ? ' · Auto-trading on' : ''}</small>
+                            <small>{p.location}{p.autoTrading ? ' · Auto-trading on' : ''}{p.tag ? <> · <span className={'ecv-tag' + (p.tag.tone ? ` ecv-tag--${p.tag.tone}` : '')}>{p.tag.text}</span></> : null}</small>
                           </span>
                           <span className="ecv-option__cap"><Ico svg={icons.bolt} />{p.capacity}<small>{p.voltage}</small></span>
                           <span className="ecv-option__check" aria-hidden="true">{on ? <Ico svg={icons.check} /> : null}</span>

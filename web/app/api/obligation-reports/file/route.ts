@@ -2,6 +2,7 @@ import { currentUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
 import { isUnderRoot } from '@/lib/obligation';
 import { getObligationFile, obligationFtpConfigured } from '@/lib/obligation-ftp';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
   if (!user.permissions.has('view_iex')) return text(403, 'You do not have access to IEX reports.');
   const sp = new URL(req.url).searchParams;
   const id = Number(sp.get('id'));
-  if (!Number.isSafeInteger(id) || id <= 0) return text(400, 'Bad request.');
+  if (!isDbId(id)) return text(400, 'Bad request.');
 
   const [row] = await withUser(user.id, (q) => q<{ file_path: string; market: string; delivery_date: string; plant: string }>(
     `SELECT r.file_path, r.market, r.delivery_date, p.name AS plant

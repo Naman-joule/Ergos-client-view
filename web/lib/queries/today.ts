@@ -4,6 +4,7 @@ import type { Query } from '../db';
 import { parsePrebid, sumCurves } from '../prebid';
 import { addDays, currentBlock, istToday } from '../time';
 import { allocate } from '../supply';
+import { solarLinks } from './solar-links';
 
 /**
  * 0 when meter_timestamp marks the start of its 15-minute block (default, as ergOS stores it), 15 minutes when it
@@ -115,10 +116,7 @@ export async function loadToday(q: Query, plantId: number, date: string): Promis
   const shift = meterShift();
   const isToday = date === istToday();
 
-  const mappings = await q<{ source_plant_id: number; s_t_ratio: number }>(
-    `SELECT source_plant_id, s_t_ratio FROM plant_gen_con_mapping WHERE target_plant_id = $1 AND is_active`,
-    [plantId],
-  );
+  const mappings = await solarLinks(q, plantId);
   const plantIds = [plantId, ...mappings.map((m) => m.source_plant_id)];
 
   const [meter, trades, prebids, banking, histMeter, histIex, tariff] = await Promise.all([

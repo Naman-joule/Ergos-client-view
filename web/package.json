@@ -17,15 +17,17 @@
     "obligation-amounts": "node --experimental-strip-types scripts/obligation-amounts.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
     "basic-ftp": "^6.2.6",
     "bcryptjs": "3.0.3",
-    "fflate": "^0.8.2",
     "ergos-harmony": "git+https://github.com/Ergplan/designsystem.git#d00bc9a67614dbec1ca51efe3443f9d044dc6253",
+    "fflate": "^0.8.2",
     "jose": "6.2.18",
     "next": "15.5.29",
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "read-excel-file": "^9.3.31",
     "server-only": "0.0.1",
     "unpdf": "^2.2.2",
     "write-excel-file": "^4.1.1",

@@ -4,7 +4,8 @@ import { addMonths } from '../bill-month';
 import { windowSettlement } from '../oa-buckets';
 import { todSettlement } from '../settled';
 import { settleDays, type SettledDay } from '../settled-days';
-import { istToday } from '../time';
+import { istToday, isYmd } from '../time';
+import { isDbId } from '../db-id';
 import { tableExists } from './exists';
 import { billWindows } from './settlement';
 import { meterShift } from './today';
@@ -119,12 +120,12 @@ export async function loadPlantDays(q: Query, plants: PlantRef[], from: string, 
 /** Plant ids from "7,4,12" (or repeated values), at most 200, no duplicates. */
 export function parsePlantIds(v: unknown): number[] {
   const parts = (Array.isArray(v) ? v : [v]).flatMap((x) => (typeof x === 'string' ? x.split(',') : []));
-  return [...new Set(parts.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200);
+  return [...new Set(parts.map(Number).filter(isDbId))].slice(0, 200);
 }
 
 /** The range asked for, clamped: to ≤ today, from ≤ to, at most MAX_RANGE_DAYS; defaults to this month so far. */
 export function dataRange(fromIn: unknown, toIn: unknown, today: string): { from: string; to: string; clamped: boolean } {
-  const ymd = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? v : null);
+  const ymd = (v: unknown) => (isYmd(v) ? v : null);
   let to = ymd(toIn) ?? today;
   let clamped = false;
   if (to > today) { to = today; clamped = true; }

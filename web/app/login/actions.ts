@@ -20,6 +20,7 @@ export async function login(_prev: LoginState, form: FormData): Promise<LoginSta
   const generic = { error: 'That email and password don’t match an active account.', email };
 
   if (!email || !password) return { error: 'Enter your email and password.', email };
+  if (/[\u0000-\u001f\u007f]/.test(email)) return { ...generic, email: '' };   // no account has one; Postgres refuses a NUL byte
   if (await isLocked(email)) return { error: 'Too many attempts. Try again in 15 minutes, or ask your Joulewise contact to reset your password.', email };
 
   try {

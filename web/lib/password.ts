@@ -9,6 +9,7 @@ export function passwordProblem(pw: string, email: string): string | null {
   const local = email.toLowerCase().split('@')[0] ?? '';
   if (local.length >= 4 && lower.includes(local)) return 'Don’t include your email name in the password.';
   if (/^(.)\1+$/.test(pw)) return 'Don’t repeat one character.';
+  if (!/[a-z]/i.test(pw)) return 'Use letters as well as numbers or symbols.';   // "12345678901234": the word check below sees no letters
   const core = lower.replace(/[^a-z]/g, '');
   if (COMMON.some((w) => core === w || (core.startsWith(w) && core.length <= w.length + 2))) return 'That password is too easy to guess.';
   return null;

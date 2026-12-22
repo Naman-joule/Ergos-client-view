@@ -1,5 +1,6 @@
 import { currentUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const id = Number(sp.get('id'));
   const page = Number(sp.get('page') ?? 1);
-  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(page) || page <= 0) return text(400, 'Bad request.');
+  if (!isDbId(id) || !Number.isSafeInteger(page) || page <= 0 || page > 10_000) return text(400, 'Bad request.');
 
   const [row] = await withUser(user.id, (q) => q<{ jpeg: Buffer }>(
     'SELECT jpeg FROM electricity_bill_page WHERE bill_id = $1 AND page = $2', [id, page]));

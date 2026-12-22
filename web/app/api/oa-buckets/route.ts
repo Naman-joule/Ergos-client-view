@@ -3,7 +3,8 @@ import { addMonths } from '@/lib/bill-month';
 import { daysInMonth } from '@/lib/oa-timeline';
 import { withUser } from '@/lib/db';
 import { loadOaBuckets, loadOaScale, loadOaSeries, type OaScale } from '@/lib/queries/settlement';
-import { istToday } from '@/lib/time';
+import { isYmd, istToday } from '@/lib/time';
+import { isDbId } from '@/lib/db-id';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
   const day = sp.get('day');
   const today = istToday();
   const current = today.slice(0, 7);
-  if (!Number.isInteger(plantId) || plantId <= 0) return json(400, { error: 'Bad request.' });
+  if (!isDbId(plantId)) return json(400, { error: 'Bad request.' });
 
   if (sp.get('scale') === '1') {
     const scale = await withUser(user.id, async (q) => {
@@ -68,7 +69,7 @@ export async function GET(req: Request) {
   // a day: any day of the current month (after today, the figures are as of today: no meter data yet); a month: any
   // month up to next month (next month's OA is the forecast)
   const next = addMonths(current, 1);
-  const dayOk = day != null && /^\d{4}-\d{2}-\d{2}$/.test(day) && day.slice(0, 7) === current
+  const dayOk = day != null && isYmd(day) && day.slice(0, 7) === current
     && Number(day.slice(8)) >= 1 && Number(day.slice(8)) <= daysInMonth(current);
   const monthOk = day == null && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= next;
   if (!dayOk && !monthOk) return json(400, { error: 'Bad request.' });
