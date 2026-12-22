@@ -37,6 +37,7 @@ export function BillViewer({
   const [pg, setPg] = useState(1);
   const [zoomAt, setZoomAt] = useState(FIT);
   const markRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const active = files[Math.min(idx, Math.max(0, files.length - 1))] ?? null;
   const fileUrl = active ? `/api/electricity-bills/file?id=${active.id}` : null;
   const mLabel = month ? monthLabel(month) : null;
@@ -57,10 +58,34 @@ export function BillViewer({
   // the marks on the page shown
   const onThisPage = (f: BillFigure | null) => !!f && !!page && f.file === active?.original_name && f.page === page.page;
   const lastMarked = marked.at(-1)?.fig ?? null;
+  // Zoom in on the figure clicked last: the step that makes it about a third of the box's width (100% to 300%),
+  // then centre it in the box. Clearing the marks fits the page again.
   useEffect(() => {
-    if (onThisPage(lastMarked)) markRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (!marked.length) { setZoomAt(FIT); return; }
+    if (!lastMarked || !onThisPage(lastMarked)) return;
+    const want = Math.min(3, Math.max(1, 0.32 / Math.max(lastMarked.w, 0.01)));
+    let at = FIT;
+    ZOOMS.forEach((z, i) => { if (z <= want) at = i; });
+    setZoomAt(at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, page?.page, active?.id]);
+  useEffect(() => {
+    const box = scrollRef.current, mark = markRef.current;
+    if (!box || !mark || !onThisPage(lastMarked)) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const id = requestAnimationFrame(() => {
+      const b = box.getBoundingClientRect(), m = mark.getBoundingClientRect();
+      box.scrollTo({
+        left: box.scrollLeft + (m.left - b.left) - (b.width - m.width) / 2,
+        top: box.scrollTop + (m.top - b.top) - (b.height - m.height) / 2,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+      const r = box.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) box.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+    });
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, page?.page, active?.id, zoomAt]);
 
   const zoom = ZOOMS[zoomAt] ?? 1;
 
@@ -161,7 +186,7 @@ export function BillViewer({
             </div>
           </div>
 
-          <div className="ecv-billview__scroll">
+          <div className="ecv-billview__scroll" ref={scrollRef}>
             <div className="ecv-billview__page" style={{ width: `${zoom * 100}%` }}>
               <img
                 key={`${active.id}-${page.page}`}

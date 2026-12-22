@@ -5339,12 +5339,13 @@ a.ecv-bill-rows__row:hover {
   background: var(--surface-2);
 }
 .ecv-billview__mark {
+  /* a highlighter stroke: tint only, no border, the printed figure stays readable under it */
   position: absolute;
   box-sizing: border-box;
-  border: 2px solid #facc15;
-  border-radius: 3px;
-  background: rgba(250, 204, 21, 0.4);
-  box-shadow: 0 0 0 1px rgba(120, 90, 0, 0.45);
+  border: 0;
+  border-radius: 2px;
+  background: rgba(250, 204, 21, 0.5);
+  mix-blend-mode: multiply;
   pointer-events: none;
 }
 .ecv-billview__marks {
@@ -5372,14 +5373,10 @@ a.ecv-bill-rows__row:hover {
   vertical-align: middle;
 }
 .ecv-billview__mark--match {
-  border-color: #16a34a;
-  background: rgba(22, 163, 74, 0.28);
-  box-shadow: 0 0 0 1px rgba(10, 80, 40, 0.45);
+  background: rgba(22, 163, 74, 0.3);
 }
 .ecv-billview__mark--mismatch {
-  border-color: #dc2626;
-  background: rgba(220, 38, 38, 0.28);
-  box-shadow: 0 0 0 1px rgba(120, 10, 10, 0.45);
+  background: rgba(220, 38, 38, 0.3);
 }
 .ecv-audit {
   display: flex;
@@ -5982,3 +5979,35 @@ a.ecv-bill-rows__row:hover {
 .ecv-sb-section__title { font: 400 22px/28px var(--font-display); margin: 0; }
 .ecv-sb-section__title span { font: 400 13px/18px var(--font-sans); color: var(--ink-muted); margin-left: 8px; }
 .ecv-sb-section__wide { min-width: 0; }
+
+/* savings and bill page, redesigned: months as chips, bill and savings side by side, the cost bar, then tabs */
+.ecv-sb-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: var(--space-4); font: 400 13px/18px var(--font-sans); color: var(--ink-muted); }
+.ecv-sb-chain__step { display: inline-flex; align-items: center; gap: 8px; }
+.ecv-sb-chain .eg-chip.ecv-sb-chain__chip { height: auto; padding: 8px 16px; gap: 8px; align-items: baseline; }
+.ecv-sb-chain__kicker { font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
+.ecv-sb-chain .eg-chip b { color: var(--ink); font: 500 20px/26px var(--font-display); letter-spacing: -0.01em; }
+.ecv-sb-chain .eg-chip--warning .ecv-sb-chain__kicker { color: inherit; }
+.ecv-sb-chain__note { flex: 1 1 260px; min-width: 0; }
+.ecv-sb-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: var(--space-4); margin-top: var(--space-4); align-items: stretch; min-width: 0; }
+.ecv-sb-top > * { min-width: 0; margin: 0; }
+.ecv-sb-bill__body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 24px; align-items: start; }
+.ecv-sb-big { font: 300 40px/44px var(--font-display); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.ecv-sb-big span { font-size: 20px; color: var(--ink-muted); }
+.ecv-sb-muted { margin: 4px 0 0; font: 400 13px/18px var(--font-sans); color: var(--ink-muted); }
+.ecv-sb-allin { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); font: 400 13px/18px var(--font-sans); }
+.ecv-sb-allin > div { display: flex; justify-content: space-between; gap: 8px; }
+.ecv-sb-allin > div span { color: var(--ink-muted); }
+.ecv-sb-allin p { margin: 2px 0 0; color: var(--ink-muted); }
+.ecv-sb-lines { margin: 0; font: 400 13px/18px var(--font-sans); }
+.ecv-sb-lines > div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.ecv-sb-lines > div:last-child { border-bottom: 0; }
+.ecv-sb-lines dt { color: var(--ink-muted); }
+.ecv-sb-lines dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ecv-sb-lines .is-total { font-weight: 600; }
+.ecv-sb-lines .is-total dt { color: var(--ink); }
+.ecv-sb-cost { margin-top: var(--space-4); }
+.ecv-sb-tabs { display: grid; gap: var(--space-4); margin-top: var(--space-5); min-width: 0; }
+.ecv-sb-tabs__list { justify-self: start; max-width: 100%; overflow-x: auto; }
+.ecv-sb-tabs__panel[hidden] { display: none; }
+.ecv-sb-stack { display: grid; gap: var(--space-4); min-width: 0; }
+.ecv-sb-note { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--ink-muted); }

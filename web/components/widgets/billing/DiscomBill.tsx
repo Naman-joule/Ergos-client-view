@@ -115,11 +115,7 @@ export function DiscomBill({ bill, plantId, plantName, params, filesHref, isAdmi
           {pct(s.lineLoss, 0)} line loss, {bill.estimate.assumptions.fppaPct}% FPPA, {bill.estimate.assumptions.edPct}% ED, and {rupees(bill.estimate.assumptions.fixedRs)} fixed charges.
           IEX and solar reaching the plant = UPSLDC’s share × (1 − {pct(s.stu)} STU) × (1 − {pct(s.lineLoss, 0)} line loss) ÷ {s.pf} PF.
         </p>
-      ) : (
-        <p className="eg-card__sub ecv-footnote">Each slot’s consumption is met by open access carried in from the month before, then IEX, then solar; the rest is billed from the grid.
-          IEX and solar reaching the plant = UPSLDC’s share × (1 − {pct(s.stu)} STU) × (1 − {pct(s.lineLoss, 0)} line loss) ÷ {s.pf} PF.
-          A slot’s savings = the grid units it avoided × its rate with FPPA and ED, less its share of the IEX and solar cost. Excess open access in one slot can’t be used in another.</p>
-      )}
+      ) : null}
     </Card>
   );
   const recon = (

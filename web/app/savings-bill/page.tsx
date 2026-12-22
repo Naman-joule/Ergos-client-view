@@ -24,12 +24,14 @@ import { MonthPicker } from '@/components/shell/MonthPicker';
 import { WidgetCell, WidgetGrid } from '@/components/widgets/WidgetGrid';
 import { SavingsWidgetView } from '@/components/widgets/savings/SavingsWidgets';
 import { Settlement } from '@/components/widgets/savings/Settlement';
-import { MonthChain, billChainSteps } from '@/components/widgets/savings/MonthChain';
+import { MonthChips } from '@/components/widgets/savings/MonthChain';
 import { DiscomBill } from '@/components/widgets/billing/DiscomBill';
 import { IexObligation } from '@/components/widgets/billing/IexObligation';
 import { CalculatedBill } from '@/components/widgets/billing/CalculatedBill';
 import { BillViewer } from '@/components/widgets/billing/BillViewer';
 import { BillHighlightProvider } from '@/components/widgets/billing/BillHighlight';
+import { BillSummary } from '@/components/widgets/billing/BillSummary';
+import { SbTabs, type SbTab } from '@/components/widgets/billing/SbTabs';
 import { Card } from '@/components/ui/Card';
 import { Empty, Notice } from '@/components/ui/Empty';
 import { Icon } from '@/components/ui/Icon';
@@ -148,91 +150,114 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
     ) : null}
   </>;
 
+  const account = realised && realised.account.length ? realised : null;
+  const consumption = monthLabel(bm.bill);
+  const issued = !!discom && discom.basis === 'bill';
+  const noAccount = realised && !account ? (
+    <Card title="Savings" sub={`Realised · from the UPSLDC energy account`}>
+      <Empty title={`No UPSLDC energy account for ${tradeMonth}`} icon="receipt">
+        It hasn’t been loaded for {sel.plant.name} yet.{realised.latestAccount ? ` The latest loaded is ${monthLabel(billOfTrade(`${realised.latestAccount}-01`))}.` : ''}
+      </Empty>
+    </Card>
+  ) : null;
+  const noBill = (
+    <Card title={`DISCOM bill · ${consumption}`} sub={sel.plant.name}>
+      <Empty title="No bill or estimate for this month yet" icon="file">
+        {billFiles.files.length ? 'The uploaded bill is under Actual bill; its figures appear once it’s read.' : <>Upload one on <a href={filesHref}>Electricity bills</a>.</>}
+      </Empty>
+    </Card>
+  );
+  const settleProps = account ? { rows: account.account, bill: bm.bill, consumption: bm.trade, plantName: sel.plant.name, inputs: account.realised } : null;
+  const billProps = discom ? {
+    bill: discom, plantId: sel.plant.plant_id, plantName: sel.plant.name, isAdmin: user.permissions.has('admin_access'),
+    params: discomParams, filesHref, saveAction: saveBillReading.bind(null, sel.plant.plant_id), action: PAGE,
+  } : null;
+  const tabs: (SbTab | null)[] = [
+    canBilling ? {
+      id: 'bill', label: 'Bill detail', panel: discom ? (
+        <div className="ecv-sb-stack">
+          <p className="ecv-sb-note">Savings worked out from this bill, for checking. The savings at the top come from the UPSLDC energy account.</p>
+          <DiscomBill part="savings" {...billProps!} />
+          <DiscomBill part="slots" {...billProps!} />
+        </div>
+      ) : noBill,
+    } : null,
+    canSavings ? {
+      id: 'savings', label: 'How the savings add up', panel: settleProps
+        ? <div className="ecv-sb-stack"><Settlement {...settleProps} part="detail" showDaily={false} showTodChips={false} /></div>
+        : noAccount ?? <Notice>No savings for this month.</Notice>,
+    } : null,
+    canBilling ? {
+      id: 'file', label: 'Actual bill comparison', panel: (
+        <div className="ecv-sb-stack">
+          <div className="ecv-bill-split">
+            <div className="ecv-bill-split__left">
+              {discom ? <CalculatedBill bill={discom} /> : (
+                <Card title="Bill figures" sub={`${sel.plant.name}${billFiles.month ? ` · ${monthLabel(billFiles.month)}` : ''}`}>
+                  <Empty title="Bill figures haven’t been read for this month yet" icon="file">
+                    The uploaded bill is shown on the right. Its figures are checked here once the bill is read.
+                  </Empty>
+                </Card>
+              )}
+            </div>
+            <div className="ecv-bill-split__right">
+              <BillViewer key={`${sel.plant.plant_id}:${billFiles.month ?? ''}`}
+                plantName={sel.plant.name}
+                month={discom?.reading.consumption_month ?? billFiles.month}
+                files={billFiles.files}
+                filesHref={filesHref}
+                ftpReady={billStore.configured()}
+                isAdmin={user.permissions.has('admin_access')} />
+            </div>
+          </div>
+          {discom?.reading.oa_month ? <IexObligation plantId={sel.plant.plant_id} month={discom.reading.oa_month.slice(0, 7)} /> : null}
+        </div>
+      ),
+    } : null,
+  ];
+
   return (
     <Shell user={user} page="savings-bill" liveBlock={currentBlock()} syncLag={view.lag} themeMode={loaded.spec.theme.mode} dataTo={view.dataTo}>
       {loaded.error && user.permissions.has('manage_dashboards') ? <Notice>{loaded.error}</Notice> : null}
-      {realised?.fellBack ? <Notice>No UPSLDC energy account for {sel.plant.name} for {monthLabel(addMonths(bm.bill, -1))} yet. Showing the {bill} bill, the latest one loaded.</Notice> : null}
+      {realised?.fellBack ? <Notice>No UPSLDC energy account for {sel.plant.name} for {tradeMonth} yet. Showing the {bill} bill, the latest one loaded.</Notice> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
         clientHref={(c) => href(PAGE, { client: c.client_id, ...keep })}
         plantHref={(p) => href(PAGE, { client: sel.client.client_id, plant: p.plant_id, ...keep })}
-        controls={controls}
-        below={<p className="ecv-clientnote ecv-billnote">
-          {projected
-            ? <>Projected: the {bill} bill settles IEX power traded in {tradeMonth}{savings?.kind === 'projected' && savings.data.rows.length ? ` (${formatRange(bm.trade.from, bm.trade.to)})` : ''}.</>
-            : <>The {bill} bill settles the power consumed in {tradeMonth}. Settled units are what reached the meter after state transmission (STU) and DISCOM wheeling losses.</>}
-        </p>} />
+        controls={controls} />
 
-      {/* the three months: OA month, consumption month, billing month */}
-      <MonthChain plain steps={billChainSteps(bm.bill)} />
+      <MonthChips bill={bm.bill} issued={issued}
+        note={projected
+          ? `Projected: the ${bill} bill settles IEX power traded in ${tradeMonth}${savings?.kind === 'projected' && savings.data.rows.length ? ` (${formatRange(bm.trade.from, bm.trade.to)})` : ''}.`
+          : undefined} />
 
-      {canSavings && savings ? (
-        <section aria-label="Savings" className="ecv-sb-section">
-          <h2 className="ecv-sb-section__title">Savings <span>{projected ? 'projected from the daily statements' : 'realised from the UPSLDC energy account'}</span></h2>
-          {savings.kind === 'realised' ? (
-            savings.account.length ? (
-              <Settlement rows={savings.account} bill={bm.bill} consumption={bm.trade} plantName={sel.plant.name} inputs={savings.realised} showChain={false} showDaily={false} showUnits={false} showBar={false} showFppa={false} showTodChips={false} />
+      {projected ? (
+        canSavings && savings?.kind === 'projected' ? (
+          <section aria-label="Savings" className="ecv-sb-section">
+            {savings.data.rows.length || savings.latest ? (
+              <WidgetGrid palette={loaded.spec.theme.palette}>
+                {widgets.map((w) => (
+                  <WidgetCell key={w.type} span={w.span} type={w.type}>
+                    <SavingsWidgetView w={w} ctx={{ data: savings.data, plant: sel.plant, period: bm.trade, bill: bm.bill, view: bm.view }} />
+                  </WidgetCell>
+                ))}
+              </WidgetGrid>
             ) : (
-              <Empty title={`No UPSLDC energy account for ${tradeMonth}`} icon="receipt">
-                It hasn’t been loaded for {sel.plant.name} yet.{savings.latestAccount ? ` The latest loaded is ${monthLabel(billOfTrade(`${savings.latestAccount}-01`))}.` : ''}
-              </Empty>
-            )
-          ) : savings.data.rows.length || savings.latest ? (
-            <WidgetGrid palette={loaded.spec.theme.palette}>
-              {widgets.map((w) => (
-                <WidgetCell key={w.type} span={w.span} type={w.type}>
-                  <SavingsWidgetView w={w} ctx={{ data: savings.data, plant: sel.plant, period: bm.trade, bill: bm.bill, view: bm.view }} />
-                </WidgetCell>
-              ))}
-            </WidgetGrid>
-          ) : (
-            <Notice>No daily savings statements for {sel.plant.name} yet. They appear once they’re final, usually the day after trading.</Notice>
-          )}
-          {savings.kind === 'projected' && savings.data.repriced ? <p className="ecv-footnote ecv-muted">Grid cost is priced at {monthName(bm.bill)}’s DISCOM ToD tariff.</p> : null}
-        </section>
-      ) : null}
-
-      {canBilling && !projected ? (
-        <section aria-label="DISCOM bill" className="ecv-sb-section">
-          <h2 className="ecv-sb-section__title">DISCOM bill <span>as billed for {bill}</span></h2>
-          <BillHighlightProvider figures={discom?.reading.figures ?? []} pages={billPages}
-            audit={discom ? auditBill(discom.reading, discom.tod, discom.savings?.slots ?? null) : []}>
-            <div id="discom-bill" className="ecv-bill-split">
-              <div className="ecv-bill-split__left">
-                {discom ? (
-                  <>
-                    <DiscomBill part="savings" bill={discom} plantId={sel.plant.plant_id} plantName={sel.plant.name} isAdmin={user.permissions.has('admin_access')}
-                      params={discomParams} filesHref={filesHref} saveAction={saveBillReading.bind(null, sel.plant.plant_id)} action={PAGE} />
-                    <CalculatedBill bill={discom} />
-                  </>
-                ) : (
-                  <Card title="Realised savings from the DISCOM bill" sub={`${sel.plant.name}${billFiles.month ? ` · ${monthLabel(billFiles.month)}` : ''}`}>
-                    <Empty title="Bill figures haven’t been read for this month yet" icon="file">
-                      The uploaded bill is shown on the right. Realised savings and ToD slot breakdown will appear once the bill is extracted.
-                    </Empty>
-                  </Card>
-                )}
-              </div>
-              <div className="ecv-bill-split__right">
-                <BillViewer key={`${sel.plant.plant_id}:${billFiles.month ?? ''}`}
-                  plantName={sel.plant.name}
-                  month={discom?.reading.consumption_month ?? billFiles.month}
-                  files={billFiles.files}
-                  filesHref={filesHref}
-                  ftpReady={billStore.configured()}
-                  isAdmin={user.permissions.has('admin_access')} />
-              </div>
-            </div>
-          </BillHighlightProvider>
-          {discom?.reading.oa_month ? (
-            <div className="ecv-sb-section__wide">
-              <IexObligation plantId={sel.plant.plant_id} month={discom.reading.oa_month.slice(0, 7)} />
-            </div>
-          ) : null}
-          {!discom && !billFiles.files.length ? (
-            <Notice>No DISCOM bill or open access data for {bill} yet. Upload one on <a href={filesHref}>Electricity bills</a>.</Notice>
-          ) : null}
-        </section>
-      ) : null}
+              <Notice>No daily savings statements for {sel.plant.name} yet. They appear once they’re final, usually the day after trading.</Notice>
+            )}
+            {savings.data.repriced ? <p className="ecv-footnote ecv-muted">Grid cost is priced at {monthName(bm.bill)}’s DISCOM ToD tariff.</p> : null}
+          </section>
+        ) : null
+      ) : (
+        <BillHighlightProvider figures={discom?.reading.figures ?? []} pages={billPages}
+          audit={discom ? auditBill(discom.reading, discom.tod, discom.savings?.slots ?? null) : []}>
+          <div className="ecv-sb-top">
+            {canBilling ? (discom ? <BillSummary bill={discom} /> : noBill) : null}
+            {canSavings ? (settleProps ? <Settlement {...settleProps} part="hero" /> : noAccount) : null}
+          </div>
+          {canSavings && settleProps ? <Settlement {...settleProps} part="bar" /> : null}
+          <SbTabs tabs={tabs.filter((t): t is SbTab => t != null)} initial={typeof sp.tab === 'string' ? sp.tab : ''} />
+        </BillHighlightProvider>
+      )}
     </Shell>
   );
 }

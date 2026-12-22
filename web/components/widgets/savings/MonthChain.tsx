@@ -33,3 +33,22 @@ export function MonthChain({ steps, plain }: { steps: MonthStep[]; plain?: boole
     </div>
   );
 }
+
+/** The same chain as one compact line of chips; `issued` false marks the billing month as not issued yet. */
+export function MonthChips({ bill, issued, note }: { bill: string; issued: boolean; note?: string }) {
+  const steps = billChainSteps(bill);
+  const labels = ['Open access', 'Consumption', 'Bill issued'];
+  return (
+    <div className="ecv-sb-chain" aria-label="The months this bill covers">
+      {steps.map((s, i) => (
+        <span key={s.kicker} className="ecv-sb-chain__step">
+          {i ? <Icon name="arrow-right" size={14} /> : null}
+          <span className={'eg-chip eg-chip--lg ecv-sb-chain__chip' + (i === 2 && !issued ? ' eg-chip--warning' : '')}>
+            <span className="ecv-sb-chain__kicker">{labels[i]}</span> <b>{s.month}</b>{i === 2 && !issued ? <span className="ecv-sb-chain__kicker"> · not yet</span> : null}
+          </span>
+        </span>
+      ))}
+      {note ? <span className="ecv-sb-chain__note">{note}</span> : null}
+    </div>
+  );
+}

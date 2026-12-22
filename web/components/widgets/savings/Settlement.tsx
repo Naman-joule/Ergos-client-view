@@ -60,9 +60,11 @@ const Mono = ({ children }: { children: ReactNode }) => <span className="ecv-inf
  *                              + CSS ₹0.49 × A × (1 − STU) × (1 − wheeling), UPSLDC's settled inter-state units)
  * Each figure's working shows on hover of its ⓘ.
  */
-export function Settlement({ rows, bill, consumption, plantName, inputs, showChain = true, showDaily = true, showUnits = true, showBar = true, showFppa = true, showTodChips = true }: {
+export function Settlement({ rows, bill, consumption, plantName, inputs, part = 'all', showChain = true, showDaily = true, showUnits = true, showBar = true, showFppa = true, showTodChips = true }: {
   rows: EnergyAccountRow[]; bill: string; consumption: { from: string; to: string }; plantName: string;
   inputs: RealisedInputs | null;
+  /** one piece only: the savings folder, the cost bar as a card, or the workings (breakdown, by day, settled units) */
+  part?: 'all' | 'hero' | 'bar' | 'detail';
   /** the month chain under the folder; the review page draws its own at the top */
   showChain?: boolean;
   /** the 'Total IEX cost incl. CSS, by day' card */
@@ -135,10 +137,7 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, showCha
   const savingsFormula = <Mono>Savings = Final grid cost − Solar cost − IEX cost incl. CSS<br />Final grid cost = Grid cost + FPPA cost + ED cost</Mono>;
   const savingsWorking = <Mono>= {rs(sv.finalGridCostRs)} − {rs(sv.solarCostRs)} − {rs(iexCost)}<br />= {rs(sv.savingsRs)}</Mono>;
 
-  return (
-    <>
-      <div className="ecv-settle-row">
-        <div className="ecv-month-card">
+  const hero = (
         <Folder sheets={<Sheet kicker="MWh settled"><b>{mwh(t.settled)}</b></Sheet>}>
           <div className="eg-folder__head">
             <h2 className="eg-folder__title ecv-settle-title">Realised savings
@@ -174,6 +173,32 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, showCha
                 right={`Final grid ${rs(sv.finalGridCostRs)}`} rightNote="What the DISCOM would have billed" />
             : null}
         </Folder>
+  );
+  const bar = sv.finalGridCostRs && sv.savingsRs != null ? (
+          <div className="ecv-split">
+            <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
+            <div className="ecv-split__bar" role="img"
+              aria-label={`Final grid cost ${rs(sv.finalGridCostRs)}: ${split.map((x) => `${x.label} ${x.pct.toFixed(1)}%`).join(', ')}, ${sv.savingsRs >= 0 ? 'saved' : 'over'} ${Math.abs(belowPct!).toFixed(1)}%`}>
+              {split.map((x) => x.pct > 0
+                ? <span key={x.key} className={`ecv-split__seg ecv-split__seg--${x.key}`} style={{ flexBasis: `${Math.min(100, x.pct)}%` }}>{x.pct >= 8 ? `${x.label} ${x.pct.toFixed(1)}%` : null}</span>
+                : null)}
+              {sv.savingsRs > 0
+                ? <span className="ecv-split__seg ecv-split__seg--saved">{belowPct! >= 8 ? `Saved ${belowPct!.toFixed(1)}%` : null}</span> : null}
+            </div>
+          </div>
+  ) : null;
+  if (part === 'hero') return hero;
+  if (part === 'bar') return bar ? (
+    <Card title={`What the ${billMonth} bill’s power cost`} sub={`${kwh(sv.baseKwh)} kWh settled · all from the grid at ${rs(sv.finalGridCostRs)}, against ${rs(paidRs)} paid for solar and IEX`} className="ecv-sb-cost">
+      {bar}
+    </Card>
+  ) : null;
+
+  return (
+    <>
+      {part === 'all' ? <div className="ecv-settle-row">
+        <div className="ecv-month-card">
+        {hero}
         {showChain ? <MonthChain plain steps={billChainSteps(bill)} /> : null}
         </div>
 
@@ -218,25 +243,13 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, showCha
             <div className="eg-stat__foot"><span>DISCOM network · leaves {mwh(t.settled)}</span></div>
           </div>
         </div> : null}
-      </div>
+      </div> : null}
 
       <Card title="How the savings add up"
         sub={`${plantName} · grid at ${tariffFrom ?? todMonth}’s DISCOM ToD rates (bill issued ${todMonth}; tariff master), FPPA for ${tariffMonth} · solar and IEX for ${useMonth}`}
         actions={showFppa ? <Chip tone={fp && fp.source !== 'plant' && fp.source !== 'master' ? 'warning' : 'default'}>FPPA {fppa}</Chip> : undefined}
         className="ecv-sv-card">
-        {showBar && sv.finalGridCostRs && sv.savingsRs != null ? (
-          <div className="ecv-split">
-            <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
-            <div className="ecv-split__bar" role="img"
-              aria-label={`Final grid cost ${rs(sv.finalGridCostRs)}: ${split.map((x) => `${x.label} ${x.pct.toFixed(1)}%`).join(', ')}, ${sv.savingsRs >= 0 ? 'saved' : 'over'} ${Math.abs(belowPct!).toFixed(1)}%`}>
-              {split.map((x) => x.pct > 0
-                ? <span key={x.key} className={`ecv-split__seg ecv-split__seg--${x.key}`} style={{ flexBasis: `${Math.min(100, x.pct)}%` }}>{x.pct >= 8 ? `${x.label} ${x.pct.toFixed(1)}%` : null}</span>
-                : null)}
-              {sv.savingsRs > 0
-                ? <span className="ecv-split__seg ecv-split__seg--saved">{belowPct! >= 8 ? `Saved ${belowPct!.toFixed(1)}%` : null}</span> : null}
-            </div>
-          </div>
-        ) : null}
+        {showBar && part === 'all' ? bar : null}
 
         <div className="ecv-sum" role="group" aria-label="Final grid cost breakdown">
           <div className="ecv-sum__item">
