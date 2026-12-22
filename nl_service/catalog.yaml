@@ -1,0 +1,321 @@
+# Single source of truth for what the NL-to-SQL model may see and query.
+# It drives three things: the schema cards in the prompt, the validator's view allow-list,
+# and permission filtering (a view whose `permission` the user lacks is neither shown nor allowed).
+#
+# Every view here must exist in schema `nl` (migration 027) and filter itself by
+# current_setting('app.nl_plant_ids'), so the model never writes tenant filters.
+#
+# STARTER CATALOGUE: these four views map directly onto db/migrations/001_schema.sql.
+# Units marked "verify" must be confirmed with the domain team before rollout.
+# Keep the order stable: it is part of the cached prompt prefix.
+
+version: 1
+
+glossary:
+  - [ToD, "time-of-day tariff slots; ask for the slot, never assume its hours"]
+  - [block, "15-minute interval; 96 blocks per day, block 1 = 00:00-00:15 IST"]
+  - [DAM, "IEX Day-Ahead Market"]
+  - [RTM, "IEX Real-Time Market"]
+  - [GDAM, "IEX Green Day-Ahead Market"]
+  - [DISCOM, "state distribution company that bills the plant"]
+  - [landed cost, "IEX cleared price plus open-access charges and losses, per the trading result"]
+  - [savings, "what the plant saved versus buying the same energy from the DISCOM grid. For a month or months use v_bill_savings (the app's figure); v_daily_savings only for single days or daily detail"]
+  - [savings month, "a month as the Savings page names it: 'September savings' = month September, whose power was bought on IEX / generated in August (OA month) and whose DISCOM bill is issued in October"]
+  - [grid benchmark, "the DISCOM ToD tariff cost of the same kWh, incl. electricity duty"]
+  - [solar allocation, "a consumer plant's solar = its mapped solar plants' metered generation x share_ratio (v_solar_mapping)"]
+  - [kVAh, "billing unit on DISCOM bills (kWh / power factor); do not add kVAh to kWh"]
+  - [material, "a product the plant makes (v_material_production); production is in kg via total_kg"]
+
+views:
+  - name: nl.v_plant
+    domain: core
+    permission: null          # every signed-in user may see their own plants
+    description: One row per plant the user can access.
+    columns:
+      - [plant_name, text, plant name]
+      - [client_name, text, client (company) name]
+      - [state, text, Indian state]
+      - [discom, text, distribution company]
+      - [plant_type, text, consumer or generator]
+      - [plant_sub_type, text, "industry or source, e.g. cement, solar"]
+      - [connected_load_mw, numeric, connected load in MW]
+      - [voltage_level, text, "e.g. 33_kv, 132_kv"]
+      - [is_active, boolean, plant currently active]
+      - [tariff_category, text, DISCOM tariff category name]
+      - [tariff_category_code, text, DISCOM tariff category code]
+      - [iex_contract_limit_kwh, numeric, most kWh per block the plant may buy on IEX]
+      - [auto_trading_enabled, boolean, IEX bids placed automatically]
+      - [mapped_solar_plants, integer, "number of solar plants supplying it (see v_solar_mapping)"]
+
+  - name: nl.v_meter_15min
+    domain: meter
+    permission: view_today
+    description: Processed 15-minute meter readings per plant. Large; always filter by date.
+    columns:
+      - [plant_name, text, plant name]
+      - [date, date, reading day (IST)]
+      - [ts_ist, timestamp, start of the 15-minute block in IST]
+      - [block_no, integer, "1-96 within the day"]
+      - [kwh, numeric, energy consumed in the block (kWh); x4 = average kW]
+      - [power_factor, numeric, cumulative power factor reported by the meter]
+      - [quality, text, "real | interpolated | missing"]
+
+  - name: nl.v_meter_daily
+    domain: meter
+    permission: view_today
+    description: Daily consumption per plant, rolled up from 15-minute data. Prefer this over v_meter_15min for day/month questions.
+    columns:
+      - [plant_name, text, plant name]
+      - [date, date, day (IST)]
+      - [consumption_kwh, numeric, total kWh for the day]
+      - [peak_kw, numeric, highest 15-minute average kW of the day]
+      - [missing_blocks, integer, number of 15-minute blocks flagged missing]
+
+  - name: nl.v_iex_blocks
+    domain: iex
+    permission: view_iex
+    description: IEX cleared trades per plant, day, market and 15-minute block.
+    columns:
+      - [plant_name, text, plant name]
+      - [date, date, delivery day (IST)]
+      - [market, text, "DAM | RTM | GDAM"]
+      - [block_no, integer, "1-96"]
+      - [side, text, "BUY | SELL"]
+      - [cleared_mw, numeric, cleared quantity in MW]
+      - [cleared_kwh, numeric, cleared energy in kWh]
+      - [cleared_price, numeric, "IEX clearing price as stored: values above 100 are Rs/MWh (divide by 1000 for Rs/kWh), else Rs/kWh"]
+      - [landed_cost_rs, numeric, "landed cost for the block in Rs (verify)"]
+      - [landed_cost_rs_per_kwh, numeric, landed cost per kWh in Rs]
+
+  - name: nl.v_daily_savings
+    domain: savings
+    permission: view_savings
+    description: >-
+      ergOS daily savings statement per plant: energy bought on IEX, what it cost landed (energy + every charge),
+      what the same energy would have cost from the DISCOM grid, and the saving. One row per plant and trade day.
+      Use it for single days and daily breakdowns only: a month's savings as the app shows them come from
+      nl.v_bill_savings, which differs (settled units, bill-month tariff, FPPA, solar). Report savings_rs as stored,
+      never recomputed from the cost columns. For a period, sum the Rs columns and volume_kwh, and compute per-kWh
+      rates as sum(Rs) / sum(kWh), never avg of the daily rates.
+    columns:
+      - [plant_name, text, plant name]
+      - [client_name, text, client (company) name]
+      - [date, date, trade (delivery) day]
+      - [volume_kwh, numeric, energy cleared on IEX that day (kWh)]
+      - [iex_energy_rs, numeric, "exchange energy charge (Rs); often 0 when ergOS did not itemise it: then energy = iex_landed_cost_rs minus the charge columns"]
+      - [ctu_transmission_rs, numeric, inter-state transmission charge (Rs)]
+      - [stu_transmission_rs, numeric, state transmission charge (Rs)]
+      - [distribution_rs, numeric, DISCOM wheeling / distribution charge (Rs)]
+      - [cross_subsidy_surcharge_rs, numeric, cross-subsidy surcharge paid to the DISCOM (Rs)]
+      - [sldc_scheduling_rs, numeric, state load despatch scheduling charge (Rs)]
+      - [nldc_scheduling_rs, numeric, national load despatch scheduling charge (Rs)]
+      - [nldc_application_rs, numeric, NLDC application fee (Rs)]
+      - [exchange_fees_rs, numeric, IEX transaction fees (Rs)]
+      - [igst_rs, numeric, GST on fees (Rs)]
+      - [iex_landed_cost_rs, numeric, "total IEX cost landed at the plant (Rs): energy + all charges above"]
+      - [iex_landed_rs_per_kwh, numeric, landed cost per kWh that day]
+      - [grid_energy_rs, numeric, "grid benchmark: DISCOM ToD energy cost for the same kWh (Rs)"]
+      - [electricity_duty_rs, numeric, electricity duty in the grid benchmark (Rs)]
+      - [grid_cost_rs, numeric, "grid benchmark total (Rs) = grid_energy_rs + electricity_duty_rs"]
+      - [grid_rs_per_kwh, numeric, grid benchmark per kWh that day]
+      - [savings_rs, numeric, "net saving that day (Rs) per the ergOS statement; negative = costlier than grid"]
+      - [percent_below_grid, numeric, saving as % of grid cost that day]
+      - [benchmark_missing, boolean, "true when ergOS had no grid benchmark that day: its savings are not comparable; say how many such days"]
+      - [is_final, boolean, "statement locked by ergOS (false = provisional)"]
+
+  - name: nl.v_bill_savings
+    domain: savings
+    permission: view_savings
+    virtual: true             # computed by the web app (nl_service/web.py), not a database view
+    description: >-
+      Savings per plant and month exactly as the app's Savings page shows them. Use it for any savings question
+      about a month or months (totals, comparisons, trends). A month the user names IS `month` (the page's month
+      picker): "savings for September" = month 2026-09-01, never oa_month. Reading it REQUIRES the plan's
+      bill_savings field: the plant names (or null for all in scope) and from_month/to_month as those months
+      YYYY-MM; keep the range to what was asked (at most 48 plant-months). One row per plant and month with data.
+      basis 'realised' = settled from UPSLDC's energy account (the Realised tab); 'projected' = ergOS statements
+      re-priced at the month's tariff (the Projected tab, provisional). Report savings_rs as given, name the month
+      as the user did, and only add the OA month (when the IEX power was bought) if it helps.
+    columns:
+      - [plant_name, text, plant name]
+      - [month, date, "first day of the month as the Savings page names it (its ?bill=, the consumption month)"]
+      - [oa_month, date, "first day of the open-access month: IEX bought, solar generated (month - 1)"]
+      - [bill_issued_month, date, "first day of the month the DISCOM bill is issued (month + 1)"]
+      - [basis, text, "realised | projected"]
+      - [partial, boolean, "projected only: the OA month is not over yet"]
+      - [savings_rs, numeric, "saving versus the grid (Rs); the Savings page figure"]
+      - [percent_below_grid, numeric, saving as % of the grid cost]
+      - [grid_cost_rs, numeric, "what the same energy would have cost from the grid (Rs); realised: incl. FPPA and electricity duty"]
+      - [grid_energy_rs, numeric, "realised only: grid ToD energy cost before FPPA and duty (Rs)"]
+      - [fppa_rs, numeric, "realised only: FPPA adjustment on the grid cost (Rs, may be negative)"]
+      - [electricity_duty_rs, numeric, "realised only: electricity duty on the grid cost (Rs)"]
+      - [iex_cost_rs, numeric, "IEX cost before cross-subsidy surcharge (Rs)"]
+      - [css_rs, numeric, "realised only: cross-subsidy surcharge (Rs)"]
+      - [iex_total_rs, numeric, "IEX cost incl. CSS (Rs)"]
+      - [solar_cost_rs, numeric, "realised only: open-access solar cost (Rs)"]
+      - [solar_kwh, numeric, "realised only: settled solar units (kWh)"]
+      - [settled_kwh, numeric, "open-access units reaching the meter after losses (kWh)"]
+
+  - name: nl.v_solar_mapping
+    domain: solar
+    permission: view_today
+    description: Which solar (generation) plant supplies which consumer plant, and the share of its generation allocated to it.
+    columns:
+      - [plant_name, text, consumer plant name]
+      - [solar_plant_name, text, "solar plant name ('solar plant <id>' when it belongs to another client)"]
+      - [share_ratio, numeric, "s_t_ratio: fraction of the solar plant's generation allocated to this consumer"]
+      - [solar_capacity, numeric, solar plant capacity as recorded]
+      - [consumer_capacity, numeric, consumer capacity as recorded]
+      - [banking_enabled, boolean, surplus solar can be banked with the DISCOM]
+      - [is_active, boolean, mapping in use]
+
+  - name: nl.v_solar_generation_daily
+    domain: solar
+    permission: view_today
+    description: >-
+      Each mapped solar plant's own metered generation per day and the part allocated to the consumer
+      (allocated_kwh = generation_kwh x share_ratio). Use for "how much did the solar plant generate".
+    columns:
+      - [plant_name, text, consumer plant name]
+      - [solar_plant_name, text, solar plant name]
+      - [date, date, day (IST)]
+      - [generation_kwh, numeric, solar plant's total metered generation that day]
+      - [share_ratio, numeric, share allocated to this consumer]
+      - [allocated_kwh, numeric, solar allocated to the consumer that day]
+
+  - name: nl.v_solar_daily
+    domain: solar
+    permission: view_today
+    description: >-
+      Solar allocated to each consumer plant per day, and how much of it met demand. Per block, IEX is used
+      first, then solar: solar_used = min(solar, demand - IEX); the rest is surplus. Prefer this for solar questions.
+    columns:
+      - [plant_name, text, consumer plant name]
+      - [date, date, day (IST)]
+      - [solar_kwh, numeric, solar allocated to the plant (kWh)]
+      - [solar_used_kwh, numeric, solar that met the plant's demand]
+      - [solar_surplus_kwh, numeric, solar beyond demand (exported or banked)]
+      - [demand_kwh, numeric, plant consumption from its meter]
+      - [peak_solar_kw, numeric, highest 15-minute solar kW of the day]
+
+  - name: nl.v_solar_15min
+    domain: solar
+    permission: view_today
+    description: Solar allocated to each consumer plant per 15-minute block. Large; always filter by date. Use for solar by hour or by ToD slot.
+    columns:
+      - [plant_name, text, consumer plant name]
+      - [date, date, day (IST)]
+      - [ts_ist, timestamp, start of the block in IST]
+      - [block_no, integer, "1-96"]
+      - [solar_kwh, numeric, solar allocated in the block]
+      - [demand_kwh, numeric, plant consumption in the block]
+      - [iex_kwh, numeric, IEX energy bought for the block]
+      - [solar_used_kwh, numeric, solar that met demand]
+      - [solar_surplus_kwh, numeric, solar beyond demand]
+
+  - name: nl.v_electricity_bill
+    domain: billing
+    permission: view_billing
+    description: >-
+      DISCOM electricity bill per plant and consumption month, as read from the uploaded bill file.
+      reading_status 'needs_review' means an arithmetic check on the reading failed: say so when quoting it.
+    columns:
+      - [plant_name, text, plant name]
+      - [month, date, consumption month (first day)]
+      - [oa_month, date, open-access month the bill adjusts (oa_adjustment bills)]
+      - [bill_kind, text, "oa_adjustment | other"]
+      - [reading_status, text, "read | needs_review | corrected"]
+      - [bill_no, text, bill number]
+      - [bill_date, date, bill date]
+      - [line_loss_pct, numeric, line loss %]
+      - [power_factor, numeric, power factor on the bill]
+      - [fppa_pct, numeric, fuel and power purchase adjustment %]
+      - [ed_pct, numeric, electricity duty %]
+      - [rebate_pct, numeric, due-date rebate %]
+      - [billable_demand_kva, numeric, billable demand (kVA)]
+      - [fixed_rate_per_kva, numeric, fixed charge rate (Rs/kVA)]
+      - [energy_rs, numeric, energy charge]
+      - [fixed_rs, numeric, fixed / demand charge]
+      - [minimum_rs, numeric, minimum charge]
+      - [excess_demand_rs, numeric, excess demand penalty]
+      - [low_pf_rs, numeric, low power factor surcharge]
+      - [ed_rs, numeric, electricity duty]
+      - [lpsc_rs, numeric, late payment surcharge]
+      - [current_bill_rs, numeric, current month's bill]
+      - [fppa_rs, numeric, FPPA amount]
+      - [arrear_rs, numeric, arrears]
+      - [rebate_rs, numeric, rebate]
+      - [net_payable_rs, numeric, amount payable]
+      - [billable_kvah, numeric, billable units (kVAh) over all ToD slots]
+
+  - name: nl.v_electricity_bill_tod
+    domain: billing
+    permission: view_billing
+    description: The bill's consumption table, one row per plant, month and ToD slot (open-access adjustment bills).
+    columns:
+      - [plant_name, text, plant name]
+      - [month, date, consumption month]
+      - [tod_slot, integer, "bill ToD slot number (TOD-1, TOD-2, ...)"]
+      - [hours, text, "slot hours as printed, e.g. 05 to 11"]
+      - [consumption_kvah, numeric, consumption in the month (kVAh)]
+      - [prev_kvah, numeric, consumption in the open-access month (kVAh)]
+      - [oa_periphery_kwh, numeric, open-access kWh bought at periphery]
+      - [available_kwh, numeric, open-access kWh after line loss]
+      - [available_kvah, numeric, the same in kVAh]
+      - [extra_prev_kvah, numeric, surplus carried in from the month before]
+      - [adjusted_kvah, numeric, open-access units adjusted against consumption]
+      - [billable_kvah, numeric, units billed by the DISCOM]
+      - [slab_pct, numeric, "ToD rebate (-) / surcharge (+) %"]
+      - [rate_rs_per_kvah, numeric, rate applied]
+      - [amount_rs, numeric, amount for the slot]
+
+  - name: nl.v_tod_tariff
+    domain: tariff
+    permission: view_today
+    description: >-
+      DISCOM ToD grid tariff (energy rate incl. FPPCA, Rs/kWh) and solar tariff per plant, month and 15-minute
+      block. Always filter by plant_name and month. Join to v_meter_15min / v_solar_15min on plant_name,
+      date_trunc('month', date) = month and block_no to price consumption by slot.
+    columns:
+      - [plant_name, text, plant name]
+      - [month, date, month (first day)]
+      - [block_no, integer, "1-96"]
+      - [block_start, text, "block start time HH:MM IST"]
+      - [tod_slot, text, "PEAK | NORMAL | OFFPEAK"]
+      - [grid_rs_per_kwh, numeric, DISCOM grid rate for the block (Rs/kWh)]
+      - [solar_rs_per_kwh, numeric, solar tariff for the block where known]
+      - [tariff_month, date, "month whose tariff was used (the nearest published one when this month has none)"]
+      - [tariff_source, text, which tariff table matched]
+
+  - name: nl.v_material_production
+    domain: production
+    permission: view_today
+    description: >-
+      Material (product) production per plant, product and date, from the plant's production records. Use
+      total_kg for totals across products (quantity is in each product's own unit). Some plants report one
+      monthly total dated the 1st (granularity = 'month'): for those, answer per month and say daily figures
+      are not available. Negative rows are reversals/returns; sums are net. Energy intensity: join monthly
+      v_meter_daily consumption on plant_name and month, kWh per tonne = sum(consumption_kwh) / (sum(total_kg) / 1000).
+    columns:
+      - [plant_name, text, plant name]
+      - [date, date, "production day, or the 1st of the month for a monthly total"]
+      - [granularity, text, "day | month (monthly total dated the 1st)"]
+      - [material_id, text, product / material code]
+      - [material_description, text, "product name, e.g. ALOO PARATHA 1.60 KG"]
+      - [material_family, text, "product family, e.g. fried_namkeen_bhujia, frozen_and_cold_chain"]
+      - [uom, text, "unit of quantity: KG | CAR (carton) | NOS (pieces) | PAC (pack)"]
+      - [quantity, numeric, quantity in uom (negative = reversal)]
+      - [kg_per_unit, numeric, kg per uom]
+      - [total_kg, numeric, quantity in kg (= quantity x kg_per_unit)]
+
+# Plain (unqualified) functions the model may call besides sqlglot's built-in SQL functions
+# (count, sum, avg, min, max, date_trunc, coalesce, round, extract, ...).
+# Anything else that sqlglot does not recognise is rejected, e.g. set_config, pg_sleep.
+extra_functions:
+  - to_char
+  - date_part
+  - generate_series
+  - percentile_cont
+  - nullif
+  - greatest
+  - least

@@ -5,17 +5,19 @@ import { ThemeToggle } from './ThemeToggle';
 import { LiveRefresh } from './LiveRefresh';
 import { NavGroup } from './NavGroup';
 import { UserMenu } from './UserMenu';
+import { AskLauncher } from '../ask/AskPanel';
 import { iconSvg } from '@/lib/ui/icon-svg';
 import { blockEnd } from '@/lib/time';
 import type { SessionUser } from '@/lib/auth';
 import { ago, timeState } from '@/lib/time-state';
 import { isInternal } from '@/lib/audience';
 
-export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account'
+export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'savings-bill' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account'
   | 'plan' | 'season' | 'production' | 'iexbill';
 /** Page titles: a lead and one word in accent, as Harmony's screen headlines do. */
 const TITLES: Record<Page, [string, string]> = {
   overview: ['Plant', 'overview'], energy: ['Your', 'energy'], savings: ['Your', 'savings'], billing: ['Billing and', 'costing'],
+  'savings-bill': ['Savings and', 'bill'],
   prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'],
   settlement: ['Consumption and', 'settlement'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
   plan: ['Month', 'plan'], season: ['Plan', 'seasonality'], production: ['Production', 'history'], iexbill: ['IEX', 'billing'],
@@ -58,6 +60,8 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
   const money: Item[] = [
     { page: 'savings', href: '/savings', icon: 'rupee', label: 'Savings', show: user.permissions.has('view_savings') },
     { page: 'billing', href: '/billing', icon: 'receipt', label: 'Billing', show: user.permissions.has('view_billing') },
+    // review page: the savings and the DISCOM bill on one page (remove once it replaces the two above)
+    { page: 'savings-bill', href: '/savings-bill', icon: 'rupee', label: 'Savings & bill (review)', show: user.permissions.has('view_savings') || user.permissions.has('view_billing') },
     { page: 'iexbill', href: '/iex-billing', icon: 'file', label: 'IEX billing', show: user.permissions.has('iex_billing') },
   ];
   const market: Item[] = [
@@ -146,6 +150,7 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
               <span className="ecv-badge__dot" aria-hidden="true" />{badge.text}
             </span>
             <ThemeToggle moonSvg={iconSvg('moon', 18)} defaultMode={themeMode} />
+            {user.permissions.has('view_nl_query') ? <AskLauncher /> : null}
             {/* user menu: who is signed in, account settings, sign out (a bare arrow icon wasn't recognisable) */}
             <UserMenu summary={initials(user.name)} label={`Account menu for ${user.name}`} title={`${user.name} · ${user.email}`}>
               <div className="ecv-usermenu__panel" role="menu">

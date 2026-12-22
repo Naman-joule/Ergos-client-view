@@ -2,7 +2,7 @@ import type { DashboardSpec, SavingsWidget, TodayWidget, WidgetType } from './sc
 
 export type Permission =
   | 'view_today' | 'view_savings' | 'view_iex' | 'view_banking' | 'view_billing' | 'manage_dashboards' | 'manage_planning' | 'admin_access'
-  | 'iex_billing' | 'iex_billing_make';
+  | 'view_nl_query' | 'iex_billing' | 'iex_billing_make';
 
 /** The permission each widget needs. Whatever the config says, widgets the user can't see are dropped. */
 export const WIDGET_PERMISSION: Record<WidgetType, Permission> = {

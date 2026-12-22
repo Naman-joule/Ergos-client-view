@@ -26,7 +26,7 @@ and site.
 - **Logo**: uploaded once on the page (made at most 400 px wide; JPEG unless it has see-through parts) and kept in the
   billing file store; on every Word statement and email.
 
-## Rules (migration 028, enforced in the database)
+## Rules (migration 033, enforced in the database)
 
 - A day and market is on at most one live statement. Cancelling a statement (with a reason) frees its days.
 - A statement never changes and is never deleted; only cancelled, once. Its days must exist in `iex_dor_day`, match its

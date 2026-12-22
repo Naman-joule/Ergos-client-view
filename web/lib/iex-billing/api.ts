@@ -26,7 +26,7 @@ export const billingRoute = (run: (user: SessionUser, req: Request) => Promise<u
       if (!fromHere(req)) return json(403, { error: 'This request came from another site.' });
       if (!user.permissions.has('iex_billing_make')) return json(403, { error: 'Only an admin can make statements, record payments or send email.' });
     }
-    if (!(await withUser(user.id, billingReady))) return json(503, { error: 'IEX billing isn’t set up in the database yet: migration 028 has not run.' });
+    if (!(await withUser(user.id, billingReady))) return json(503, { error: 'IEX billing isn’t set up in the database yet: migration 033 has not run.' });
     const out = await run(user, req);
     return out instanceof Response ? out : json(200, out ?? { ok: true });
   } catch (e) {

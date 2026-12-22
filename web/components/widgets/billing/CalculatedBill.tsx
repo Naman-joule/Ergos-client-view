@@ -116,8 +116,6 @@ export function CalculatedBill({ bill }: { bill: DiscomBill }) {
     : <Chip tone="warning">Units available differ from UPSLDC in {p.checked - p.matched} of {p.checked} slots</Chip>;
   const cols = columns(pctLabel(bill.savings?.stu ?? STU_LOSS), c.lineLossPct != null ? `${+c.lineLossPct.toFixed(2)}%` : 'line loss %');
   const sub = est
-    ? <>The bill the DISCOM should issue for {cons}, in its own layout, worked out from metered demand, UPSLDC and the latest bill’s rates · {chip}</>
-    : <>Each figure on the bill worked out again from the bill’s other figures{r.bill_no ? <> · bill no. {r.bill_no}</> : null} · {chip}{pChip ? <> {pChip}</> : null}</>;
 
   return (
     <Card title={est ? 'Estimated DISCOM bill' : 'DISCOM bill, recalculated'} sub={sub}>
@@ -178,15 +176,7 @@ export function CalculatedBill({ bill }: { bill: DiscomBill }) {
             </tbody>
           </table>
         </div>
-        <p className="eg-card__sub ecv-footnote">
-          {est
-            ? <>No bill has been issued for {cons} yet, so these figures are the app’s estimate, laid out as the DISCOM prints its open access adjustment bill.</>
-            : <>Each figure is worked out from the bill’s other printed figures, so a wrong figure shows on its own line. ✓ = within ₹1 (or 0.01%), 1 kVAh (or 0.1%) and ₹0.01 a unit.
-              IEX, solar and the CTU and STU losses are {oa}’s trades and UPSLDC energy account for the slot; the line loss is the bill’s, on what reaches the periphery.
-              The units available for adjustment (E and F) are the bill’s, checked against that account (IEX + solar − total loss): ✓ within 0.5%; where they differ, UPSLDC’s figure shows under the bill’s.
-              Where the bill adjusts less than F, the billable consumption notes what it adjusted: OA beyond the slot’s consumption in {oa} (extra OA) isn’t adjusted, and nor is OA beyond this month’s. A slot’s unused units may be credited to another slot.
-              Minimum, excess demand, low power factor and late payment charges, and arrears, are shown as printed.</>}
-        </p>
+        
       </div></CalcHover>
     </Card>
   );

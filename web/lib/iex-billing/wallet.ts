@@ -3,7 +3,7 @@
 //             wallet's start: its opening balance's date, else the earliest of its first entry and its first statement.
 //             The opening balance is the balance at the start of its day, so that day's trading counts against it.
 // As on a date, only entries dated by then and the trading up to then count (the email's payment position).
-// Entries are only ever added; a wrong one is voided with a reason (the database enforces both, migration 028).
+// Entries are only ever added; a wrong one is voided with a reason (the database enforces both, migration 033).
 import 'server-only';
 import type { SessionUser } from '@/lib/auth';
 import { withUserWrite, type Query } from '@/lib/db';

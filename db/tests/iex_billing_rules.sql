@@ -1,4 +1,4 @@
--- IEX billing (migration 028): who may do what, and what the database refuses. Run as the database owner on a database with
+-- IEX billing (migration 033): who may do what, and what the database refuses. Run as the database owner on a database with
 -- the demo seed; everything happens in a transaction that is rolled back, so nothing is left behind:
 --   psql "<owner url>" -f db/tests/iex_billing_rules.sql
 -- Prints one line per check: "ok: ..." or "FAIL: ...".

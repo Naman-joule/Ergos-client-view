@@ -1,6 +1,8 @@
-import type { CSSProperties, ReactNode } from 'react';
-import { inr } from '@/lib/format';
-import type { OaBucket, OaBucketTotal, OaSources } from '@/lib/oa-buckets';
+import { useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { inr, rupees } from '@/lib/format';
+import type { OaBucket, OaBucketTotal, OaCostsIn, OaSources } from '@/lib/oa-buckets';
+import { oaBucketCost } from '@/lib/oa-buckets';
 
 const mwh = (kwh: number) => inr(kwh / 1000, 2);
 const pct = (share: number | null) => (share == null ? '—' : `${Math.round(share * 100)}%`);
@@ -30,7 +32,7 @@ function niceAxis(maxMwh: number, heightPx: number): { ticks: number[]; capMwh: 
  * carried; the grid covers the rest of the bar. A grey pipe is a source the window stored but didn't draw on.
  * Only the sources the plant has are drawn: a solar-only plant has no IEX parts, and an IEX-only plant no solar parts.
  */
-export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText, scale, timeline, sources, back }: {
+export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText, scale, timeline, sources, back, costs }: {
   buckets: OaBucket[]; total: OaBucketTotal; partial: boolean; source: 'bill' | 'meter' | 'forecast'; oaLabel: string; monthText: string;
   /** the plant's scale across all months (see loadOaScale): the same height for the same energy in every month */
   scale?: { storedKwh: number; demandKwh: number } | null;
@@ -41,11 +43,26 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
   sources?: OaSources | null;
   /** the timeline moved back in time: the pipes run the other way */
   back?: boolean;
+  /** the month's realised figures: each window's IEX, solar and grid averages per unit, shown under its left figures */
+  costs?: OaCostsIn | null;
 }) {
   const showIex = sources ? sources.iex || !sources.solar : true;
   const showSolar = sources ? sources.solar || !sources.iex : true;
   const unit = source === 'bill' ? 'MVAh' : 'MWh';
   const withUnit = (kwh: number) => `${mwh(kwh)} ${unit}`;
+  // the costs are per unit of energy as the bill or meter counts it: kVAh on a bill, kWh on the meter
+  const rateUnit = source === 'bill' ? 'kVAh' : 'kWh';
+  const perUnit = (rs: number | null) => (rs == null ? '—' : `₹${inr(rs, 2)}/${rateUnit}`);
+  // the calculation behind a left segment, shown on hover: the energy left in it, at the window's average price
+  const [tip, setTip] = useState<{ title: string; rows: string[]; x: number; y: number; flip: boolean } | null>(null);
+  const calc = (name: string, kwh: number, price: number | null) => (price == null
+    ? { title: `${name} left`, rows: [`${inr(kwh, 0)} ${rateUnit}`, 'No price for this window yet'] }
+    : { title: `${name} left`, rows: [`${inr(kwh, 0)} ${rateUnit} × ${perUnit(price)}`, `= ${rupees(kwh * price)}`] });
+  const showTip = (e: ReactMouseEvent<HTMLElement>, c: { title: string; rows: string[] }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const flip = r.right + 268 > window.innerWidth;
+    setTip({ ...c, x: flip ? r.left - 8 : r.right + 8, y: r.top + r.height / 2, flip });
+  };
   const leftWord = partial ? 'Not used yet' : 'Left unused';
   const maxStored = Math.max(1, scale?.storedKwh ?? 0, ...buckets.map((b) => b.deliveredKwh));
   const maxDemand = Math.max(1, scale?.demandKwh ?? 0, ...buckets.map((b) => b.demandKwh));
@@ -72,17 +89,19 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
       <div className="ecv-ov-bk__stage">
         <div className="ecv-ov-bk__stage-in">
           <div className="ecv-ov-bk__row">
-            {buckets.map((b) => (
-              <div key={b.tod} className="ecv-ov-bk__head">
-                <b>{b.label}</b>
-                <span>{b.name ?? (b.tod === 0 ? 'Periods in no window' : `TOD-${b.tod}`)}</span>
-                <span><b>{withUnit(b.deliveredKwh)}</b> stored</span>
-                <dl className="ecv-ov-bk__remain">
-                  {showIex && b.iexKwh > EPS ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX left</dt><dd>{withUnit(b.iexLeftKwh)}</dd></div> : null}
-                  {showSolar && b.solarKwh > EPS ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar left</dt><dd>{withUnit(b.solarLeftKwh)}</dd></div> : null}
-                </dl>
-              </div>
-            ))}
+            {buckets.map((b) => {
+              return (
+                <div key={b.tod} className="ecv-ov-bk__head">
+                  <b>{b.label}</b>
+                  <span>{b.name ?? (b.tod === 0 ? 'Periods in no window' : `TOD-${b.tod}`)}</span>
+                  <span><b>{withUnit(b.deliveredKwh)}</b> stored</span>
+                  <dl className="ecv-ov-bk__remain">
+                    {showIex && b.iexKwh > EPS ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX left</dt><dd>{withUnit(b.iexLeftKwh)}</dd></div> : null}
+                    {showSolar && b.solarKwh > EPS ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar left</dt><dd>{withUnit(b.solarLeftKwh)}</dd></div> : null}
+                  </dl>
+                </div>
+              );
+            })}
           </div>
 
           <div className="ecv-ov-bk__plot">
@@ -98,6 +117,7 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
             ))}
             <div className="ecv-ov-bk__row ecv-ov-bk__cols">
               {buckets.map((b) => {
+                const bc = costs ? oaBucketCost(costs, b.periods) : null;
                 const pipes = ([
                   { key: 'iex', on: showIex, stored: b.iexKwh, used: b.iexUsedKwh, left: b.iexLeftKwh, to: b.iexUsedKwh },
                   { key: 'solar', on: showSolar, stored: b.solarKwh, used: b.solarUsedKwh, left: b.solarLeftKwh, to: b.usedKwh },
@@ -112,8 +132,8 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
                         showIex ? `IEX ${withUnit(b.iexLeftKwh)}` : null,
                         showSolar ? `solar ${withUnit(b.solarLeftKwh)}` : null,
                       ].filter(Boolean).join(', ')}`}>
-                      {showIex ? <span className="ecv-ov-bk__l ecv-ov-bk__l--iex" style={{ height: px(b.iexLeftKwh) }}>{chip('IEX', b.iexLeftKwh)}</span> : null}
-                      {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar" style={{ height: px(b.solarLeftKwh) }}>{chip('Solar', b.solarLeftKwh)}</span> : null}
+                      {showIex ? <span className="ecv-ov-bk__l ecv-ov-bk__l--iex" style={{ height: px(b.iexLeftKwh) }} onMouseEnter={(e) => showTip(e, calc('IEX', b.iexLeftKwh, bc?.iex ?? null))} onMouseLeave={() => setTip(null)}>{chip('IEX', b.iexLeftKwh)}</span> : null}
+                      {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar" style={{ height: px(b.solarLeftKwh) }} onMouseEnter={(e) => showTip(e, calc('Solar', b.solarLeftKwh, bc?.solar ?? null))} onMouseLeave={() => setTip(null)}>{chip('Solar', b.solarLeftKwh)}</span> : null}
                       {showIex ? <span className="ecv-ov-bk__l ecv-ov-bk__l--iex-used" style={{ height: px(b.iexUsedKwh) }} /> : null}
                       {showSolar ? <span className="ecv-ov-bk__l ecv-ov-bk__l--solar-used" style={{ height: px(b.solarUsedKwh) }} /> : null}
                       {b.deliveredKwh > EPS && b.leftKwh <= EPS ? <span className="ecv-ov-bk__chip ecv-ov-bk__chip--empty">All used</span> : null}
@@ -157,6 +177,13 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
         </div>
       </div>
 
+      {tip ? createPortal(
+        <div className="ecv-ov-bk__tip" role="tooltip"
+          style={{ top: tip.y, left: tip.x, transform: tip.flip ? 'translate(-100%, -50%)' : 'translateY(-50%)' }}>
+          <b>{tip.title}</b>
+          {tip.rows.map((row) => <span key={row}>{row}</span>)}
+        </div>, document.body) : null}
+
       {timeline}
 
       <div className="ecv-ov-bk__row ecv-ov-bk__row--caps">
@@ -166,15 +193,18 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
           const gridCode = showIex && showSolar ? 'C' : 'B';
           const codes = [iexCode, solarCode, gridCode].filter(Boolean).join('+');
           const sumKwh = (showIex ? b.iexUsedKwh : 0) + (showSolar ? b.solarUsedKwh : 0) + b.gridKwh;
+          // the window's average price per unit, written beside the energy it prices
+          const bc = costs ? oaBucketCost(costs, b.periods) : null;
+          const price = (rs: number | null) => (rs == null ? null : <dd className="ecv-ov-bk__price">{perUnit(rs)}</dd>);
           return (
             <div key={b.tod} className="ecv-ov-bk__cap">
               <b>{b.label}</b>
               <span className="ecv-ov-bk__cover"><b>{pct(b.demandKwh > 0 ? b.usedKwh / b.demandKwh : null)}</b> from OA</span>
               <dl>
                 <div><dt>Consumption</dt><dd>{withUnit(b.demandKwh)}</dd></div>
-                {showIex ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX ({iexCode})</dt><dd>{withUnit(b.iexUsedKwh)}</dd></div> : null}
-                {showSolar ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar ({solarCode})</dt><dd>{withUnit(b.solarUsedKwh)}</dd></div> : null}
-                <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--grid" />Grid ({gridCode})</dt><dd>{withUnit(b.gridKwh)}</dd></div>
+                {showIex ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--iex" />IEX ({iexCode})</dt><dd>{withUnit(b.iexUsedKwh)}</dd>{price(bc?.iex ?? null)}</div> : null}
+                {showSolar ? <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--solar" />Solar ({solarCode})</dt><dd>{withUnit(b.solarUsedKwh)}</dd>{price(bc?.solar ?? null)}</div> : null}
+                <div><dt><i className="ecv-ov-bk__dot ecv-ov-sw--grid" />Grid ({gridCode})</dt><dd>{withUnit(b.gridKwh)}</dd>{price(bc?.grid ?? null)}</div>
                 {b.carriedKwh > EPS ? <div><dt>Carried in</dt><dd>{withUnit(b.carriedKwh)}</dd></div> : null}
                 <div className="ecv-ov-bk__cap-total"><dt>Total ({codes})</dt><dd>{withUnit(sumKwh)}</dd></div>
               </dl>
@@ -189,50 +219,9 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
         <span><i className="eg-swatch ecv-ov-sw--grid" />Grid</span>
         {showIex ? <span><i className="eg-swatch ecv-ov-bk__l--iex-used" />IEX used from the bucket</span> : null}
         {showSolar && total.solarKwh > EPS ? <span><i className="eg-swatch ecv-ov-bk__l--solar-used" />Solar used from the bucket</span> : null}
-        {idle || exhausted ? <span><i className="eg-swatch ecv-ov-bk__sw--case" />Grey pipe: exhausted or none used</span> : null}
-        <span>Buckets and bars share one scale. Pipe width: energy used in the window.</span>
+        {idle || exhausted ? <span><i className="eg-swatch ecv-ov-bk__sw--case" />Grey pipe: OA unit exhausted</span> : null}
       </div>
 
-      <details className="ecv-ov-bk__figures">
-        <summary>Show figures</summary>
-        <div className="ecv-table-wrap">
-          <table className="ecv-table">
-            <thead>
-              <tr><th>Window</th><th>UPSLDC periods</th>
-                {showIex ? <th className="num">IEX Purchased ({unit})</th> : null}{showSolar ? <th className="num">Solar Generated ({unit})</th> : null}
-                <th className="num">{partial ? 'Consumption (As of Today)' : `Consumption (${unit})`}</th>
-                {showIex ? <th className="num">IEX used ({unit})</th> : null}{showSolar ? <th className="num">Solar used ({unit})</th> : null}
-                <th className="num">Grid ({unit})</th><th className="num">{leftWord} ({unit})</th><th className="num">From OA</th></tr>
-            </thead>
-            <tbody>
-              {buckets.map((b) => (
-                <tr key={b.tod}>
-                  <td className="nowrap">{b.label}{b.name ? ` · ${b.name}` : ''}</td>
-                  <td>{b.periods.join(', ') || '—'}</td>
-                  {showIex ? <td className="num">{mwh(b.iexKwh)}</td> : null}{showSolar ? <td className="num">{mwh(b.solarKwh)}</td> : null}
-                  <td className="num">{mwh(b.demandKwh)}</td>
-                  {showIex ? <td className="num">{mwh(b.iexUsedKwh)}</td> : null}{showSolar ? <td className="num">{mwh(b.solarUsedKwh)}</td> : null}
-                  <td className="num">{mwh(b.gridKwh)}</td><td className="num">{mwh(b.leftKwh)}</td>
-                  <td className="num">{pct(b.demandKwh > 0 ? b.usedKwh / b.demandKwh : null)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>Total</td><td />
-                {showIex ? <td className="num">{mwh(total.iexKwh)}</td> : null}{showSolar ? <td className="num">{mwh(total.solarKwh)}</td> : null}
-                <td className="num">{mwh(total.demandKwh)}</td>
-                {showIex ? <td className="num">{mwh(total.iexUsedKwh)}</td> : null}{showSolar ? <td className="num">{mwh(total.solarUsedKwh)}</td> : null}
-                <td className="num">{mwh(total.gridKwh)}</td><td className="num">{mwh(total.leftKwh)}</td>
-                <td className="num">{pct(total.demandKwh > 0 ? total.usedKwh / total.demandKwh : null)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-        <p className="eg-muted ecv-ov-bk__note">{source === 'bill'
-          ? 'MVAh (thousand kVAh), as the DISCOM bill settles them: UPSLDC’s A (IEX) and B (solar) × (1 − STU loss) × (1 − the bill’s line loss) ÷ its power factor, each period in the bill window it overlaps most, against the bill’s consumption for the window (less any OA carried in). Grid is the bill’s billable units.'
-          : 'MWh at the plant: UPSLDC’s A (IEX) and B (solar) after STU and wheeling losses, each period in the DISCOM window it overlaps most. Consumption is the plant meter’s over the window’s hours, so it can differ from the bill’s split.'}</p>
-      </details>
     </div>
   );
 }

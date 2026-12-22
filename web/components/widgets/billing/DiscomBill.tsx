@@ -26,9 +26,11 @@ const STATUS: Record<string, { tone: 'accent' | 'warning' | 'default'; label: st
 };
 
 /** `part` picks one card: the realised savings (tiles), the By ToD slot table, the reconciliation card, or both reconciliation and month-cost cards. */
-export function DiscomBill({ bill, plantId, plantName, params, filesHref, isAdmin, saveAction, part }: {
+export function DiscomBill({ bill, plantId, plantName, params, filesHref, isAdmin, saveAction, part, action }: {
   bill: DiscomBillData; plantId: number; plantName: string; params: Record<string, string | number>; filesHref: string; isAdmin: boolean; part: 'savings' | 'slots' | 'reconciliation' | 'detail';
   saveAction?: (form: FormData) => Promise<void>;
+  /** the picker's page, when it isn't /billing */
+  action?: string;
 }) {
   const { reading: r, savings: s } = bill;
   const isEst = bill.basis === 'estimate';
@@ -36,7 +38,7 @@ export function DiscomBill({ bill, plantId, plantName, params, filesHref, isAdmi
   const st = STATUS[r.status] ?? STATUS.read!;
   const oa = r.oa_month ? monthLabel(r.oa_month) : 'the month before';
   const picker = bill.months.length > 1 ? (
-    <MonthCalendar name="bill" value={r.consumption_month} label="Consumption month" params={params}
+    <MonthCalendar name="bill" value={r.consumption_month} label="Consumption month" params={params} action={action}
       options={bill.months.map((m) => ({ month: m.month, estimated: m.basis === 'estimate', review: m.status === 'needs_review' }))} />
   ) : undefined;
   const sub = isEst ? (

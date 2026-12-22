@@ -51,4 +51,5 @@ export async function saveBillReading(plantId: number, form: FormData): Promise<
     }
   });
   revalidatePath('/billing');
+  revalidatePath('/savings-bill');
 }

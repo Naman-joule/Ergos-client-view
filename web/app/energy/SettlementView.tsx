@@ -1,7 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { requireUser } from '@/lib/auth';
 import { withUser } from '@/lib/db';
-import { rememberedScope } from '@/lib/remembered';
+import { rememberedMonth, rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
@@ -50,7 +50,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
   const user = await requireUser('view_today');
   const today = istToday();
   const current = today.slice(0, 7);
-  const asked = resolveBillMonth({ bill: one(sp.bill) }, today);
+  const asked = resolveBillMonth({ bill: one(sp.bill) ?? (await rememberedMonth()) }, today);
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
@@ -81,7 +81,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
   }
   const { sel, loaded, bm, data, fellBack, latestAccount, firstAccount } = view;
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
-  const billHref = (b?: string) => href('/energy', { ...base, view: 'settlement', bill: b && b !== current ? b : null });
+  const billHref = (b?: string) => href('/energy', { ...base, view: 'settlement', bill: b ?? null });
   const keep: Record<string, string> = { view: 'settlement', ...(asked.explicit ? { bill: asked.bill } : {}) };
   const firstBill = firstAccount ? billOfTrade(`${firstAccount}-01`) : null;
   const billMonths = monthChoices(`${current}-01`, 36, firstBill && firstBill < bm.bill ? `${firstBill}-01` : `${bm.bill}-01`);

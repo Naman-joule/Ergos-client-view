@@ -3,3 +3,8 @@ node_modules/
 .env.local
 __pycache__/
 *.pyc
+
+# Python virtual environments (nl_service/.venv, sync/.venv)
+.venv/
+# local diagnostics output
+nl_phase0.out

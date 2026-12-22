@@ -1,0 +1,11 @@
+# Versions tested together (Python 3.12). anthropic matches sync/requirements.txt.
+anthropic==2.20.0
+fastapi==0.168.3
+uvicorn==0.58.0
+psycopg[binary,pool]==3.3.10
+PyJWT==2.15.1
+sqlglot==30.41.0
+PyYAML==6.0.5
+pydantic==2.14.4
+python-dotenv==1.2.4
+httpx==0.28.1

@@ -50,6 +50,42 @@ export interface OaBucket {
 
 export type OaBucketTotal = Omit<OaBucket, 'tod' | 'label' | 'name' | 'blocks' | 'hours' | 'periods'>;
 
+/** A month's realised figures the buckets price with: IEX and solar cost and units, and each UPSLDC period's grid
+ *  cost (its own ToD tariff) and units. */
+export interface OaCostsIn {
+  iexRs: number; iexKwh: number; solarRs: number; solarKwh: number;
+  periods: { label: string; baseKwh: number; gridRs: number | null }[];
+}
+
+/** A bucket's average cost per unit (₹): IEX landed, solar and grid; null where it isn't priced. */
+export interface OaBucketCost { iex: number | null; solar: number | null; grid: number | null }
+
+export function oaCostsIn(sv: {
+  iexTotalRs: number; iexSettledKwh: number; solarCostRs: number; solarKwh: number;
+  periods: { label: string; baseKwh: number; finalGridCostRs: number | null }[];
+}): OaCostsIn {
+  return {
+    iexRs: sv.iexTotalRs, iexKwh: sv.iexSettledKwh, solarRs: sv.solarCostRs, solarKwh: sv.solarKwh,
+    periods: sv.periods.map((p) => ({ label: p.label, baseKwh: p.baseKwh, gridRs: p.finalGridCostRs })),
+  };
+}
+
+/**
+ * A bucket's averages: IEX landed (IEX cost + CSS over the IEX units settled) and solar, the same in every window
+ * since each unit costs the same; grid, the grid cost of the periods the window holds over their units (each period
+ * at its own ToD tariff).
+ */
+export function oaBucketCost(c: OaCostsIn, periods: string[]): OaBucketCost {
+  const per = (rs: number, kwh: number) => (kwh > 0 ? rs / kwh : null);
+  const mine = c.periods.filter((p) => periods.includes(p.label));
+  const gridRs = mine.length && mine.every((p) => p.gridRs != null) ? mine.reduce((a, p) => a + p.gridRs!, 0) : null;
+  const baseKwh = mine.reduce((a, p) => a + p.baseKwh, 0);
+  return {
+    iex: per(c.iexRs, c.iexKwh), solar: per(c.solarRs, c.solarKwh),
+    grid: gridRs == null ? null : per(gridRs, baseKwh),
+  };
+}
+
 const num = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const hh = (block: number) => `${String(Math.floor((block - 1) / 4)).padStart(2, '0')}:${String(((block - 1) % 4) * 15).padStart(2, '0')}`;
 const endOf = (block: number) => (block === 96 ? '24:00' : hh(block + 1));
