@@ -4292,8 +4292,8 @@ a.ecv-bill-rows__row:hover {
 }
 .ecv-ov-bk {
   --bk-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --bk-case: color-mix(in srgb, var(--ink-muted) 30%, var(--surface-1, #fff));
-  --bk-bg: var(--surface-1, #fff);
+  --bk-case: color-mix(in srgb, var(--ink-muted) 30%, var(--surface, #fff));
+  --bk-bg: var(--surface, #fff);
   display: grid;
   /* one column the width of the card: a wide table scrolls inside its wrapper instead of stretching the card */
   grid-template-columns: minmax(0, 1fr);
@@ -4441,6 +4441,20 @@ a.ecv-bill-rows__row:hover {
 .ecv-ov-bk__remain div { display: flex; justify-content: space-between; gap: 6px; }
 .ecv-ov-bk__remain dt { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .ecv-ov-bk__remain dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* each window's average price per unit (₹/kWh), under its left figures: a little apart, lighter than the figures above */
+.ecv-ov-bk__rate { margin-top: 4px; }
+.ecv-ov-bk__rate dt { color: var(--ink-muted); }
+.ecv-ov-bk__rate dd { font-weight: 500; color: var(--ink-muted); }
+/* the calculation behind a left segment, on hover (a portal, so the bucket's overflow can't clip it) */
+.ecv-ov-bk__tip {
+  position: fixed; z-index: 1000; pointer-events: none; width: 260px;
+  padding: 8px 10px; border-radius: 8px;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line-strong); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+  font: 12px/1.5 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.ecv-ov-bk__tip b { display: block; font-weight: 600; margin-bottom: 2px; }
+.ecv-ov-bk__tip span { display: block; color: var(--ink-muted); }
 .ecv-ov-bk__l--grid { background: var(--c-grid); }
 /* a gap between the parts of a bar, so green and yellow don't rely on hue alone */
 .ecv-ov-bk__bar .ecv-ov-bk__l + .ecv-ov-bk__l { box-shadow: inset 0 -2px 0 var(--bk-bg); }
@@ -4583,7 +4597,7 @@ a.ecv-bill-rows__row:hover {
   margin-top: -6px;
   border-radius: 50%;
   background: var(--accent);
-  border: 2px solid var(--surface-1, #fff);
+  border: 2px solid var(--surface, #fff);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 }
 .ecv-ov-tl__range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line-strong); }
@@ -4592,7 +4606,7 @@ a.ecv-bill-rows__row:hover {
   height: var(--tl-thumb);
   border-radius: 50%;
   background: var(--accent);
-  border: 2px solid var(--surface-1, #fff);
+  border: 2px solid var(--surface, #fff);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 }
 .ecv-ov-tl__range:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: 4px; }

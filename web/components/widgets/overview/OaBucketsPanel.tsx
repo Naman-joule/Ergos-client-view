@@ -9,7 +9,7 @@ import { addMonths, monthLabel } from '@/lib/bill-month';
 import { monthEnd } from '@/lib/month-period';
 import { dayPoints } from '@/lib/oa-timeline';
 import { oaSeriesStep, type OaSeries } from '@/lib/oa-series';
-import type { OaSources } from '@/lib/oa-buckets';
+import type { OaCostsIn, OaSources } from '@/lib/oa-buckets';
 import type { OaBucketsData } from '@/lib/queries/settlement';
 import { OaBuckets } from './OaBuckets';
 import { OaDaySlider, dayLabel, dayPointsOf } from './OaDaySlider';
@@ -33,7 +33,7 @@ const sourceWords = (s: OaSources | null) => {
  * One request (?series=1) brings the whole timeline; every step is worked out here, so the slider never waits on the
  * server.
  */
-export function OaBucketsPanel({ plantId, current, today, initial, sources, settlementHref }: {
+export function OaBucketsPanel({ plantId, current, today, initial, sources, settlementHref, costs }: {
   plantId: number;
   /** selected month, 'YYYY-MM': the month the Overview is showing */
   current: string;
@@ -45,6 +45,8 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
   sources: OaSources | null;
   /** the ToD settlement link for the selected month */
   settlementHref: string;
+  /** the selected month's realised figures the buckets price with (realised months); null when there are none */
+  costs?: OaCostsIn | null;
 }) {
   const isCurrent = current === today.slice(0, 7);
   const isFuture = current > today.slice(0, 7);
@@ -52,7 +54,8 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
   const anchorDay = isCurrent ? today : endOfMonth;
   const next = addMonths(current, 1);
   const days = dayPoints(`${current}-01`);
-  const points = dayPointsOf(days, today, isCurrent ? next : null);
+  // the slider stops at the month's last day: next month is not a step of this month's timeline
+  const points = dayPointsOf(days, today, null);
   const last = points.length - 1;
   const anchorIdx = Math.max(0, points.findIndex((p) => p.key === `day=${anchorDay}`));
   // the step shown: today (for current month) or last day of month (for past month), unless the slider has moved
@@ -143,7 +146,7 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
         actions={<Link className="eg-btn eg-btn--sm" href={settlementHref}>ToD settlement<Icon name="arrow-right" size={14} /></Link>}>
         <div className="ecv-ov-bk-wrap">
           {shown && shown.buckets.length
-            ? <OaBuckets buckets={shown.buckets} total={shown.total} partial={shown.days.partial} source={shown.source} scale={monthScale} sources={sources}
+            ? <OaBuckets buckets={shown.buckets} total={shown.total} partial={shown.days.partial} source={shown.source} scale={monthScale} sources={sources} costs={costs}
               oaLabel={monthLabel(shown.oaMonth)} monthText={isStart ? `Start of ${monthLabel(current)}` : isMonth ? monthLabel(next) : dayLabel(day!)} back={back}
               timeline={<OaDaySlider points={points} index={index} onIndex={onSlider} />} />
             : <p className="eg-muted">{loading ? 'Loading…' : error ?? 'Nothing to show yet.'}</p>}

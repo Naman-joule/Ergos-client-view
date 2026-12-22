@@ -13,6 +13,7 @@ import {
   loadOaBuckets, loadSettlement, plantOaSources, type OaBucketsData,
 } from '@/lib/queries/settlement';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
+import { oaCostsIn } from '@/lib/oa-buckets';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
 import { isYm, monthChoices } from '@/lib/month-period';
@@ -247,7 +248,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       {canEnergy ? (
         <div className="ecv-ov-row ecv-ov-row--stack">
           <OaBucketsPanel key={`${sel.plant.plant_id}:${selectedMonth}`} plantId={sel.plant.plant_id} current={selectedMonth} today={today} initial={nowBuckets}
-            sources={oaSrc} settlementHref={settleHref()} />
+            sources={oaSrc} settlementHref={settleHref()} costs={sv ? oaCostsIn(sv) : null} />
         </div>
       ) : null}
     </Shell>
