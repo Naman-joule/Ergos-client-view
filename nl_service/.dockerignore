@@ -1,0 +1,11 @@
+# secrets and local environments never go into the image
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+tests/
+smoke.py
+Dockerfile
+docker-compose.yml

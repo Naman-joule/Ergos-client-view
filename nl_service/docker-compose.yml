@@ -1,0 +1,30 @@
+# Ask Ergos on the Linux server, from the git checkout:
+#
+#   cd ~/ergos-client-view/nl_service
+#   docker compose up -d --build        # first start, and after every git pull
+#   docker compose logs -f              # logs
+#
+# Settings: nl_service/.env (gitignored), the same file the service reads outside Docker. Two lines matter here:
+#   NL_DATABASE_URL  must name the database container, not localhost: postgresql://nl_service:...@<db container>:5432/<db>
+#   DB_NETWORK       the Docker network the database container is on (docker inspect <db container>), so this
+#                    container can reach it by name without the database port being published
+# The service listens on the host's 127.0.0.1:18090 only; nginx on the host proxies the public HTTPS domain to it.
+services:
+  nl-service:
+    build: .
+    image: ergos-nl-service
+    container_name: ergos-nl-service
+    env_file: .env
+    ports:
+      - "127.0.0.1:18090:8090"
+    restart: unless-stopped
+    networks:
+      - db
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  db:
+    external: true
+    name: ${DB_NETWORK:?set DB_NETWORK in nl_service/.env to the database container's network}
