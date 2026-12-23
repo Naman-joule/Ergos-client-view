@@ -1,3 +1,4 @@
+import type { Query } from '../db';
 // Exchange (IEX) purchases priced the way ergOS's dashboard and bill price them. The cleared quantity less
 // open-access losses (distribution, CTU, STU) is what reaches the plant; its cost is the landed cost plus
 // cross-subsidy surcharge (CSS) on the delivered kWh. e.g. Haldiram C1, 4 Nov 2026: 12,750 kWh cleared ×
@@ -54,3 +55,22 @@ export const buyRows = (where: string) => `(
   ) oa ON true
   WHERE upper(b.type_) = 'BUY' AND ${where}
 )`;
+
+/**
+ * The IEX purchases' landed cost (₹, CSS included) of one month, summed per 15-minute block: index b − 1 is block b.
+ * Days run from the month's first to its last, or to today while the month runs.
+ */
+export async function iexLandedByBlock(q: Query, plantId: number, month: string, today: string): Promise<number[]> {
+  const from = `${month}-01`;
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const to = end > today ? today : end;
+  const out = new Array<number>(96).fill(0);
+  if (from > to) return out;
+  const rows = await q<{ block_no: number; landed: number }>(
+    `SELECT t.block_no, sum(t.landed)::float8 AS landed
+       FROM ${buyRows('b.plant_id = $1 AND b.date BETWEEN $2::date AND $3::date')} t
+      GROUP BY t.block_no`, [plantId, from, to]);
+  for (const r of rows) if (r.block_no >= 1 && r.block_no <= 96) out[r.block_no - 1] = r.landed || 0;
+  return out;
+}

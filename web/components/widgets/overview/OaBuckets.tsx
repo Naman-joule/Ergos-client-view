@@ -117,7 +117,7 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
             ))}
             <div className="ecv-ov-bk__row ecv-ov-bk__cols">
               {buckets.map((b) => {
-                const bc = costs ? oaBucketCost(costs, b.periods) : null;
+                const bc = costs ? oaBucketCost(costs, b.periods, { iex: b.iexKwh, solar: b.solarKwh }) : null;
                 const pipes = ([
                   { key: 'iex', on: showIex, stored: b.iexKwh, used: b.iexUsedKwh, left: b.iexLeftKwh, to: b.iexUsedKwh },
                   { key: 'solar', on: showSolar, stored: b.solarKwh, used: b.solarUsedKwh, left: b.solarLeftKwh, to: b.usedKwh },
@@ -194,7 +194,7 @@ export function OaBuckets({ buckets, total, partial, source, oaLabel, monthText,
           const codes = [iexCode, solarCode, gridCode].filter(Boolean).join('+');
           const sumKwh = (showIex ? b.iexUsedKwh : 0) + (showSolar ? b.solarUsedKwh : 0) + b.gridKwh;
           // the window's average price per unit, written beside the energy it prices
-          const bc = costs ? oaBucketCost(costs, b.periods) : null;
+          const bc = costs ? oaBucketCost(costs, b.periods, { iex: b.iexKwh, solar: b.solarKwh }) : null;
           const price = (rs: number | null) => (rs == null ? null : <dd className="ecv-ov-bk__price">{perUnit(rs)}</dd>);
           return (
             <div key={b.tod} className="ecv-ov-bk__cap">

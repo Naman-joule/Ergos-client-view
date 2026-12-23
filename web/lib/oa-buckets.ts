@@ -55,33 +55,53 @@ export type OaBucketTotal = Omit<OaBucket, 'tod' | 'label' | 'name' | 'blocks' |
 export interface OaCostsIn {
   iexRs: number; iexKwh: number; solarRs: number; solarKwh: number;
   periods: { label: string; baseKwh: number; gridRs: number | null }[];
+  /** the month's IEX landed cost per 15-minute block (index b − 1 is block b, ₹, CSS included): shares the month's
+   *  IEX cost out over the windows; null when the purchases aren't known */
+  iexByBlock?: number[] | null;
 }
 
-/** A bucket's average cost per unit (₹): IEX landed, solar and grid; null where it isn't priced. */
-export interface OaBucketCost { iex: number | null; solar: number | null; grid: number | null }
+/** A window's cost per unit it used (₹): IEX (its share of the month's IEX cost), solar and grid; null where it isn't priced. */
+export interface OaBucketCost { iex: number | null; iexRs: number | null; solar: number | null; grid: number | null }
 
 export function oaCostsIn(sv: {
   iexTotalRs: number; iexSettledKwh: number; solarCostRs: number; solarKwh: number;
   periods: { label: string; baseKwh: number; finalGridCostRs: number | null }[];
-}): OaCostsIn {
+}, iexByBlock?: number[] | null): OaCostsIn {
   return {
     iexRs: sv.iexTotalRs, iexKwh: sv.iexSettledKwh, solarRs: sv.solarCostRs, solarKwh: sv.solarKwh,
     periods: sv.periods.map((p) => ({ label: p.label, baseKwh: p.baseKwh, gridRs: p.finalGridCostRs })),
+    iexByBlock: iexByBlock ?? null,
   };
 }
 
 /**
- * A bucket's averages: IEX landed (IEX cost + CSS over the IEX units settled) and solar, the same in every window
- * since each unit costs the same; grid, the grid cost of the periods the window holds over their units (each period
- * at its own ToD tariff).
+ * The IEX cost of the periods a window holds: the month's IEX cost (CSS included) shared over the windows in
+ * proportion to the landed cost of their 15-minute blocks. Null without the block figures.
  */
-export function oaBucketCost(c: OaCostsIn, periods: string[]): OaBucketCost {
+export function windowIexRs(c: OaCostsIn, periods: string[]): number | null {
+  const byBlock = c.iexByBlock;
+  if (!byBlock?.length) return null;
+  const total = byBlock.reduce((a, v) => a + v, 0);
+  if (total <= 0) return null;
+  const mine = periods.flatMap((p) => periodBlocks(p)).reduce((a, b) => a + (byBlock[b - 1] ?? 0), 0);
+  return c.iexRs * (mine / total);
+}
+
+/**
+ * A window's cost per unit bought in it. IEX: the window's IEX cost over the IEX bought in the window (its stored
+ * IEX), so each window has its own rate. Solar: the month's solar cost over its solar units, the same in every window
+ * since solar has one rate. Grid: the grid cost of the periods the window holds over their units (each period at its
+ * own ToD tariff).
+ */
+export function oaBucketCost(c: OaCostsIn, periods: string[], bought: { iex: number; solar: number }): OaBucketCost {
   const per = (rs: number, kwh: number) => (kwh > 0 ? rs / kwh : null);
   const mine = c.periods.filter((p) => periods.includes(p.label));
   const gridRs = mine.length && mine.every((p) => p.gridRs != null) ? mine.reduce((a, p) => a + p.gridRs!, 0) : null;
   const baseKwh = mine.reduce((a, p) => a + p.baseKwh, 0);
+  const iexRs = windowIexRs(c, periods);
   return {
-    iex: per(c.iexRs, c.iexKwh), solar: per(c.solarRs, c.solarKwh),
+    iex: iexRs == null ? null : per(iexRs, bought.iex), iexRs,
+    solar: per(c.solarRs, c.solarKwh),
     grid: gridRs == null ? null : per(gridRs, baseKwh),
   };
 }

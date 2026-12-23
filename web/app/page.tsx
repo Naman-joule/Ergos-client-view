@@ -14,6 +14,7 @@ import {
 } from '@/lib/queries/settlement';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
 import { oaCostsIn } from '@/lib/oa-buckets';
+import { iexLandedByBlock } from '@/lib/queries/exchange';
 import { billSavings } from '@/lib/realised-bill';
 import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
 import { isYm, monthChoices } from '@/lib/month-period';
@@ -126,7 +127,9 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         }
       }
     }
-    return { scope, sel, lag, dataTo, latestAccount, now, saved, projSaved, nowBuckets, oaSrc, iexRate } as const;
+    // the saved month's IEX landed cost per block: shares its IEX cost out over the buckets' windows
+    const iexByBlock = saved ? await iexLandedByBlock(q, plantId, saved.oa, today) : null;
+    return { scope, sel, lag, dataTo, latestAccount, now, saved, projSaved, nowBuckets, oaSrc, iexRate, iexByBlock } as const;
   });
 
   if (!view.sel) {
@@ -136,7 +139,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Shell>
     );
   }
-  const { sel, now, saved, projSaved, dataTo, nowBuckets, oaSrc, iexRate } = view;
+  const { sel, now, saved, projSaved, dataTo, nowBuckets, oaSrc, iexRate, iexByBlock } = view;
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
   const billLabel = monthLabel(selectedMonth);
   // pick the day in the selected month if the user came here for it, else the selected month on ToD settlement
@@ -254,7 +257,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       {canEnergy ? (
         <div className="ecv-ov-row ecv-ov-row--stack">
           <OaBucketsPanel key={`${sel.plant.plant_id}:${selectedMonth}`} plantId={sel.plant.plant_id} current={selectedMonth} today={today} initial={nowBuckets}
-            sources={oaSrc} settlementHref={settleHref()} costs={sv ? oaCostsIn(sv) : null} />
+            sources={oaSrc} settlementHref={settleHref()} costs={sv ? oaCostsIn(sv, iexByBlock) : null} />
         </div>
       ) : null}
     </Shell>
