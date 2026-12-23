@@ -113,10 +113,10 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
   const fppaFrom = fp?.from ? monthLabel(fp.from) : null;
   const fppaSource = !fp ? null
     : fp.source === 'override' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}${fppaFrom}’s FPPA, set by Joulewise (the tariff data has ${fp.tariffPct != null ? `${+fp.tariffPct.toFixed(2)}%` : 'none'})`
-    : fp.source === 'plant' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}plant’s tariff for ${fppaFrom}`
-    : fp.source === 'master' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}DISCOM master tariff for ${fppaFrom}`
-    : fp.source === 'plant-earlier' ? `none published for ${tariffMonth}; carried from the plant’s ${fppaFrom} tariff data`
-    : `none published for ${tariffMonth}, so 0%`;
+      : fp.source === 'plant' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}plant’s tariff for ${fppaFrom}`
+        : fp.source === 'master' ? `${fp.tariffName ? `${fp.tariffName} · ` : ''}DISCOM master tariff for ${fppaFrom}`
+          : fp.source === 'plant-earlier' ? `none published for ${tariffMonth}; carried from the plant’s ${fppaFrom} tariff data`
+            : `none published for ${tariffMonth}, so 0%`;
   const slotsNote = `${tariffFrom ?? todMonth}’s ToD slots (the month the bill is issued), from the tariff master`;
   const tr = inputs?.trades;
   const b = inputs?.billing;
@@ -138,54 +138,54 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
   const savingsWorking = <Mono>= {rs(sv.finalGridCostRs)} − {rs(sv.solarCostRs)} − {rs(iexCost)}<br />= {rs(sv.savingsRs)}</Mono>;
 
   const hero = (
-        <Folder sheets={<Sheet kicker="MWh settled"><b>{mwh(t.settled)}</b></Sheet>}>
-          <div className="eg-folder__head">
-            <h2 className="eg-folder__title ecv-settle-title">Realised savings
-              <Info label="How the savings are worked out" place="down-left" tone="folder">
-                <b>How the savings are worked out</b>
-                {savingsFormula}
-                {savingsWorking}
-              </Info>
-            </h2>
-            <p className="eg-folder__sub"><span className="ecv-nowrap">{plantName} · {billMonth} bill</span></p>
+    <Folder sheets={<Sheet kicker="MWh settled"><b>{mwh(t.settled)}</b></Sheet>}>
+      <div className="eg-folder__head">
+        <h2 className="eg-folder__title ecv-settle-title">Realised savings
+          <Info label="How the savings are worked out" place="down-left" tone="folder">
+            <b>How the savings are worked out</b>
+            {savingsFormula}
+            {savingsWorking}
+          </Info>
+        </h2>
+        <p className="eg-folder__sub"><span className="ecv-nowrap">{plantName} · {billMonth} bill</span></p>
+      </div>
+      <div className="ecv-settle-hero">
+        <div className="ecv-settle-hero__row">
+          <div>
+            <div className="eg-overline ecv-on-folder-muted">Saved against the DISCOM bill</div>
+            {sv.savingsRs == null
+              ? <div className="ecv-big">—</div>
+              : <div className="ecv-big ecv-big--money">{whole}<span>{paise}</span></div>}
           </div>
-          <div className="ecv-settle-hero">
-            <div className="ecv-settle-hero__row">
-              <div>
-                <div className="eg-overline ecv-on-folder-muted">Saved against the DISCOM bill</div>
-                {sv.savingsRs == null
-                  ? <div className="ecv-big">—</div>
-                  : <div className="ecv-big ecv-big--money">{whole}<span>{paise}</span></div>}
-              </div>
-              {belowPct != null
-                ? <Chip lg tone={belowPct < 0 ? 'warning' : 'default'}><Icon name="arrow-up" size={14} />{Math.abs(belowPct).toFixed(1)}% {belowPct >= 0 ? 'below' : 'above'} the final grid cost</Chip>
-                : null}
-            </div>
-            <p className="ecv-on-folder-muted">
-              {sv.savingsRs == null
-                ? `No DISCOM ToD tariff for ${todMonth}, so the grid cost can’t be worked out.`
-                : <>Final grid {rs(sv.finalGridCostRs)} − solar {rs(sv.solarCostRs)} − IEX {rs(iexCost)}</>}
-            </p>
-          </div>
-          {sv.finalGridCostRs
-            ? <Track value={paidRs / sv.finalGridCostRs}
-                left={`Paid ${rs(paidRs)}`} leftNote="Solar and IEX"
-                right={`Final grid ${rs(sv.finalGridCostRs)}`} rightNote="What the DISCOM would have billed" />
+          {belowPct != null
+            ? <Chip lg tone={belowPct < 0 ? 'warning' : 'default'}><Icon name="arrow-up" size={14} />{Math.abs(belowPct).toFixed(1)}% {belowPct >= 0 ? 'below' : 'above'} the final grid cost</Chip>
             : null}
-        </Folder>
+        </div>
+        <p className="ecv-on-folder-muted">
+          {sv.savingsRs == null
+            ? `No DISCOM ToD tariff for ${todMonth}, so the grid cost can’t be worked out.`
+            : <>Final grid {rs(sv.finalGridCostRs)} − solar {rs(sv.solarCostRs)} − IEX {rs(iexCost)}</>}
+        </p>
+      </div>
+      {sv.finalGridCostRs
+        ? <Track value={paidRs / sv.finalGridCostRs}
+          left={`Paid ${rs(paidRs)}`} leftNote="Solar and IEX"
+          right={`Final grid ${rs(sv.finalGridCostRs)}`} rightNote="What the DISCOM would have billed" />
+        : null}
+    </Folder>
   );
   const bar = sv.finalGridCostRs && sv.savingsRs != null ? (
-          <div className="ecv-split">
-            <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
-            <div className="ecv-split__bar" role="img"
-              aria-label={`Final grid cost ${rs(sv.finalGridCostRs)}: ${split.map((x) => `${x.label} ${x.pct.toFixed(1)}%`).join(', ')}, ${sv.savingsRs >= 0 ? 'saved' : 'over'} ${Math.abs(belowPct!).toFixed(1)}%`}>
-              {split.map((x) => x.pct > 0
-                ? <span key={x.key} className={`ecv-split__seg ecv-split__seg--${x.key}`} style={{ flexBasis: `${Math.min(100, x.pct)}%` }}>{x.pct >= 8 ? `${x.label} ${x.pct.toFixed(1)}%` : null}</span>
-                : null)}
-              {sv.savingsRs > 0
-                ? <span className="ecv-split__seg ecv-split__seg--saved">{belowPct! >= 8 ? `Saved ${belowPct!.toFixed(1)}%` : null}</span> : null}
-            </div>
-          </div>
+    <div className="ecv-split">
+      <div className="ecv-split__head"><span>Where the final grid cost went</span><span>{rs(sv.finalGridCostRs)} = 100%</span></div>
+      <div className="ecv-split__bar" role="img"
+        aria-label={`Final grid cost ${rs(sv.finalGridCostRs)}: ${split.map((x) => `${x.label} ${x.pct.toFixed(1)}%`).join(', ')}, ${sv.savingsRs >= 0 ? 'saved' : 'over'} ${Math.abs(belowPct!).toFixed(1)}%`}>
+        {split.map((x) => x.pct > 0
+          ? <span key={x.key} className={`ecv-split__seg ecv-split__seg--${x.key}`} style={{ flexBasis: `${Math.min(100, x.pct)}%` }}>{x.pct >= 8 ? `${x.label} ${x.pct.toFixed(1)}%` : null}</span>
+          : null)}
+        {sv.savingsRs > 0
+          ? <span className="ecv-split__seg ecv-split__seg--saved">{belowPct! >= 8 ? `Saved ${belowPct!.toFixed(1)}%` : null}</span> : null}
+      </div>
+    </div>
   ) : null;
   if (part === 'hero') return hero;
   if (part === 'bar') return bar ? (
@@ -198,8 +198,8 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
     <>
       {part === 'all' ? <div className="ecv-settle-row">
         <div className="ecv-month-card">
-        {hero}
-        {showChain ? <MonthChain plain steps={billChainSteps(bill)} /> : null}
+          {hero}
+          {showChain ? <MonthChain plain steps={billChainSteps(bill)} /> : null}
         </div>
 
         {showUnits ? <div className="ecv-tiles ecv-tiles--stack">
@@ -361,8 +361,8 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
                 <th className="num"><span className="ecv-th-info">Base grid ToD consumption
                   <Info label="How base grid ToD consumption is worked out">
                     <Mono>Base = settled units × 1000 ÷ PF<br />PF = {pf} ({useMonth})</Mono>
-                  </Info></span><small>kWh</small></th>
-                <th className="num">ToD rate<small>₹/kWh · issued {tariffFrom ?? todMonth} · tariff master</small></th>
+                  </Info></span><small>kVAh</small></th>
+                <th className="num">ToD rate<small>₹/kVAh · issued {tariffFrom ?? todMonth} · tariff master</small></th>
                 <th className="num">Grid cost<small>₹ · base × ToD rate</small></th>
                 <th className="num"><span className="ecv-th-info">FPPA cost
                   {fppaSource ? <Info label="Where the FPPA comes from"><Mono>FPPA cost = Grid cost × {fppa}</Mono><span className="ecv-info__note">FPPA: {fppaSource}.</span></Info> : null}</span><small>₹ · {fppa}</small></th>
@@ -407,10 +407,10 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
             <h4 className="ecv-sv-sub ecv-sv-sub--icon"><span className="ecv-sv-ico" data-series="iex"><Icon name="exchange" size={18} /></span>IEX · {useMonth}</h4>
             <dl className="ecv-sv-kv">
               <div><dt>Traded volume (cleared)</dt><dd>{tr && tr.clearedKwh ? `${kwh(tr.clearedKwh)} kWh` : '—'}</dd></div>
-              <div><dt>Average price (MCP, volume weighted)</dt><dd>{tr?.avgMcp != null ? `₹${tr.avgMcp.toFixed(2)} / kWh` : '—'}</dd></div>
+              {/* <div><dt>Average price (MCP, volume weighted)</dt><dd>{tr?.avgMcp != null ? `₹${tr.avgMcp.toFixed(2)} / kWh` : '—'}</dd></div> */}
               <div><dt>Delivered to the plant</dt><dd>{b && b.exchangeKwh ? `${kwh(b.exchangeKwh)} kWh` : '—'}</dd></div>
-              <div><dt>Landed rate</dt><dd>{b?.exchangeRate != null ? `₹${b.exchangeRate.toFixed(2)} / kWh` : '—'}</dd></div>
-              <div><dt>IEX units settled (A after STU and wheeling)</dt><dd>{kwh2(sv.iexSettledKwh)} kWh</dd></div>
+              <div><dt>Avg Landed rate</dt><dd>{b?.exchangeRate != null ? `₹${b.exchangeRate.toFixed(2)} / kWh` : '—'}</dd></div>
+              <div><dt>IEX units settled (A after STU and wheeling and CTU losses)</dt><dd>{kwh2(sv.iexSettledKwh)} kWh</dd></div>
               <div><dt>IEX cost (obligation reports)</dt><dd>{rs(sv.iexCostRs)}</dd></div>
               <div><dt>CSS · ₹{CSS_RATE} × {kwh2(sv.iexSettledKwh)} kWh</dt><dd>{rs(sv.cssRs)}</dd></div>
               <div><dt>Total IEX cost incl. CSS</dt><dd>{rs(iexCost)}</dd></div>
@@ -424,8 +424,8 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
               <div><dt>Generation (meter)</dt><dd>{b && b.solarKwh ? `${kwh(b.solarKwh)} kWh` : '—'}</dd></div>
               <div><dt>Used by the plant</dt><dd>{b && b.solarKwh ? `${kwh(b.solarUsedKwh)} kWh` : '—'}</dd></div>
               <div><dt>Surplus</dt><dd>{b && b.solarKwh ? `${kwh(b.solarSurplusKwh)} kWh` : '—'}</dd></div>
-              <div><dt>Solar units priced (B after losses)</dt><dd>{kwh(sv.solarKwh)} kWh</dd></div>
-              <div><dt>Solar rate</dt><dd>₹{SOLAR_RATE} / kWh</dd></div>
+              <div><dt>Solar units priced (B after STU and Wheeling losses)</dt><dd>{kwh(sv.solarKwh)} kWh</dd></div>
+              <div><dt>Avg Solar rate</dt><dd>₹{SOLAR_RATE} / kWh</dd></div>
               <div><dt>Solar cost</dt><dd>{rs(sv.solarCostRs)}</dd></div>
             </dl>
           </section>
@@ -524,8 +524,8 @@ export function Settlement({ rows, bill, consumption, plantName, inputs, part = 
             <thead>
               <tr>
                 <th>Time period</th>
-                <th className="num">Inter-state (A)<small>MWh</small></th>
-                <th className="num">Intra-state (B)<small>MWh</small></th>
+                <th className="num">IEX (A)<small>MWh</small></th>
+                <th className="num">OA Solar (B)<small>MWh</small></th>
                 <th className="num">Total share (C)<small>MWh</small></th>
                 <th className="num"><span className="ecv-th-info">After STU loss · {STU}
                   <Info label="How the STU loss is worked out">
