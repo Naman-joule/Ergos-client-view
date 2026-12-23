@@ -1,0 +1,13 @@
+# UPSLDC monthly open-access energy accounts -> reporting DB: the "TOD wise Open Access Transactions" page for every
+# plant in PLANTS (sync/upsldc_energy_account.py --all, table upsldc_energy_account). Started by the timer below.
+[Unit]
+Description=ergOS client view: store UPSLDC ToD open-access transactions
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker run --rm --name ergos-view-upsldc --network host \
+  --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:1 upsldc_energy_account.py --all
+TimeoutStartSec=1800

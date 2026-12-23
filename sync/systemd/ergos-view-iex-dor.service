@@ -9,5 +9,5 @@ Requires=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/docker run --rm --name ergos-view-iex-dor --network host \
-  --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:2 iex_dor.py
+  --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:1 iex_dor.py
 TimeoutStartSec=1800

@@ -212,3 +212,35 @@ spec:
               resources:
                 requests: { cpu: 50m, memory: 128Mi }
                 limits: { memory: 256Mi }
+---
+# UPSLDC monthly open-access energy accounts (sync/upsldc_energy_account.py --all, table upsldc_energy_account): every
+# 6 hours, the "TOD wise Open Access Transactions" page for every plant in PLANTS. Only new or revised months are
+# downloaded, so most runs download nothing.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ergos-view-upsldc
+spec:
+  schedule: "37 */6 * * *"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+          containers:
+            - name: upsldc
+              image: ergos-view-sync:2
+              imagePullPolicy: IfNotPresent
+              command: ["python", "upsldc_energy_account.py", "--all"]
+              envFrom: [{ secretRef: { name: ergos-view-sync } }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }

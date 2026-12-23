@@ -1,0 +1,13 @@
+# Every 6 hours (server time). UPSLDC publishes each month's account once, some weeks into the next month, and now and
+# then a revised version; a run downloads only months that are new or revised, so most runs download nothing.
+[Unit]
+Description=ergOS client view: store UPSLDC ToD open-access transactions, every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:37:00
+Unit=ergos-view-upsldc.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
