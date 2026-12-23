@@ -12,15 +12,15 @@ import type { SessionUser } from '@/lib/auth';
 import { ago, timeState } from '@/lib/time-state';
 import { isInternal } from '@/lib/audience';
 
-export type Page = 'overview' | 'energy' | 'savings' | 'billing' | 'savings-bill' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account'
+export type Page = 'overview' | 'energy' | 'savings-bill' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account'
   | 'plan' | 'season' | 'production' | 'iexbill';
 /** Page titles: a lead and one word in accent, as Harmony's screen headlines do. */
 const TITLES: Record<Page, [string, string]> = {
-  overview: ['Plant', 'overview'], energy: ['Your', 'energy'], savings: ['Your', 'savings'], billing: ['Billing and', 'costing'],
+  overview: ['Plant', 'overview'], energy: ['Your', 'energy'],
   'savings-bill': ['Savings and', 'bill'],
   prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'],
   settlement: ['Consumption and', 'settlement'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
-  plan: ['Month', 'plan'], season: ['Plan', 'seasonality'], production: ['Production', 'history'], iexbill: ['IEX', 'billing'],
+  plan: ['Month', 'plan'], season: ['Plan', 'seasonality'], production: ['Production', 'history'], iexbill: ['Billing', 'account'],
 };
 /** The Energy hub's views the sidebar lists; `energy` on a page says which one is showing. */
 export type EnergyView = 'day' | 'last7' | 'mtd' | 'custom' | 'settlement';
@@ -58,11 +58,9 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
     { key: 'settlement', href: '/energy?view=settlement', label: 'ToD settlement' },
   ];
   const money: Item[] = [
-    { page: 'savings', href: '/savings', icon: 'rupee', label: 'Savings', show: user.permissions.has('view_savings') },
-    { page: 'billing', href: '/billing', icon: 'receipt', label: 'Billing', show: user.permissions.has('view_billing') },
-    // review page: the savings and the DISCOM bill on one page (remove once it replaces the two above)
-    { page: 'savings-bill', href: '/savings-bill', icon: 'rupee', label: 'Savings & bill (review)', show: user.permissions.has('view_savings') || user.permissions.has('view_billing') },
-    { page: 'iexbill', href: '/iex-billing', icon: 'file', label: 'IEX billing', show: user.permissions.has('iex_billing') },
+    // the savings and the DISCOM bill on one page; each half needs its own permission
+    { page: 'savings-bill', href: '/savings-bill', icon: 'rupee', label: 'Savings & bill', show: user.permissions.has('view_savings') || user.permissions.has('view_billing') },
+    { page: 'iexbill', href: '/iex-billing', icon: 'file', label: 'Billing account', show: user.permissions.has('iex_billing') },
   ];
   const market: Item[] = [
     { page: 'prices', href: '/market/prices', icon: 'antenna', label: 'IEX prices', show: user.permissions.has('view_iex') },

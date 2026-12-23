@@ -35,16 +35,16 @@ import { SbTabs, type SbTab } from '@/components/widgets/billing/SbTabs';
 import { Card } from '@/components/ui/Card';
 import { Empty, Notice } from '@/components/ui/Empty';
 import { Icon } from '@/components/ui/Icon';
-import { saveBillReading } from '../billing/actions';
+import { saveBillReading } from './actions';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Savings and bill (review)' };
+export const metadata = { title: 'Savings and bill' };
 
 const PAGE = '/savings-bill';
 
 /**
- * Review page: the savings (realised or projected) and the DISCOM bill for one bill month, on one page.
- * Built from the same loaders and components as /savings and /billing, which stay as they are.
+ * The savings (realised or projected) and the DISCOM bill for one bill month, on one page. It replaced the separate
+ * Savings and Billing pages; /savings and /billing redirect here (next.config.ts).
  * Each half needs its own permission: view_savings for the savings, view_billing for the bill.
  */
 export default async function SavingsBillPage({ searchParams }: { searchParams: Promise<SP> }) {

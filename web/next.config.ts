@@ -38,12 +38,15 @@ const nextConfig: NextConfig = {
       { source: '/history', destination: '/energy', permanent: false },
       { source: '/iex-prices', destination: '/market/prices', permanent: false },
       { source: '/obligation-reports', destination: '/market/reports', permanent: false },
+      // Savings and Billing became one page; old links and bookmarks keep their plant and bill month
+      { source: '/savings', destination: '/savings-bill', permanent: false },
+      { source: '/billing', destination: '/savings-bill', permanent: false },
     ];
   },
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },
-      // Allow /billing to embed uploaded DISCOM bill PDFs inline on the same origin.
+      // Allow /savings-bill to embed uploaded DISCOM bill PDFs inline on the same origin.
       {
         source: '/api/electricity-bills/file',
         headers: [

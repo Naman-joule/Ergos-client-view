@@ -77,7 +77,7 @@ export function IexBilling() {
 
   if (error && !page) return <div className="ib-page"><p className="ib-warn" role="alert">{error}</p></div>;
   if (!page) return <div className="ib-page"><div className="eg-glass ib-card ib-wait">Loading…</div></div>;
-  if (!page.plant) return <div className="ib-page"><div className="eg-glass ib-card"><b>No plant is switched on for IEX billing.</b><p className="ib-note">A65 and Campa Muzaffarnagar are switched on; you may not see them.</p></div></div>;
+  if (!page.plant) return <div className="ib-page"><div className="eg-glass ib-card"><b>No plant is switched on for the billing account.</b><p className="ib-note">A65 and Campa Muzaffarnagar are switched on; you may not see them.</p></div></div>;
 
   const refresh = () => load(plant, month);
   const p = page.plants.find((x) => x.id === page.plant)!;

@@ -20,7 +20,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
  * be picked, since the page falls back to another month for one it doesn't have. Picking a month submits the form
  * with `name=YYYY-MM` (and the `params` as hidden fields), so the page loads that month.
  */
-export function MonthCalendar({ name, value, options, params, label, action = '/billing#discom-bill' }: {
+export function MonthCalendar({ name, value, options, params, label, action = '/savings-bill' }: {
   name: string; value: string; options: MonthOption[]; params: Record<string, string | number>; label: string;
   /** where the picked month goes: the page the calendar sits on */
   action?: string;

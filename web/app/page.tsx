@@ -50,7 +50,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const canEnergy = user.permissions.has('view_today');
   const canSavings = user.permissions.has('view_savings');
   if (!canEnergy && !canSavings) {
-    redirect(user.permissions.has('view_billing') ? '/billing' : user.permissions.has('view_iex') ? '/market/prices' : '/account');
+    redirect(user.permissions.has('view_billing') ? '/savings-bill' : user.permissions.has('view_iex') ? '/market/prices' : '/account');
   }
   const sp = await searchParams;
   const today = istToday();
@@ -144,7 +144,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const billLabel = monthLabel(selectedMonth);
   // pick the day in the selected month if the user came here for it, else the selected month on ToD settlement
   const settleHref = (b: string = isNext ? current : selectedMonth) => href('/energy', { ...base, view: 'settlement', bill: b && b !== current ? b : null });
-  const savingsHref = (b?: string) => href('/savings', { ...base, bill: b ?? null });
+  const savingsHref = (b?: string) => href('/savings-bill', { ...base, bill: b ?? null });
 
   // ---- selected month's bill so far (or full / projected month)
   const t = now?.settlement.total;
@@ -204,7 +204,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                 {money ? <div className="ecv-big ecv-big--money">{money.whole}<span>{money.paise}</span></div> : <div className="ecv-big">—</div>}
                 <div className="ecv-ov-hero__row">
                   {below != null ? <Chip lg><Icon name="arrow-up" size={14} />{Math.abs(below).toFixed(1)}% {below >= 0 ? 'below' : 'above'} the grid cost</Chip> : null}
-                  <Link className="eg-btn eg-btn--sm ecv-ov-hero__link" href={isNext ? href('/savings', { ...base, view: 'projected' }) : savingsHref(saved!.bill)}>How it adds up<Icon name="arrow-right" size={14} /></Link>
+                  <Link className="eg-btn eg-btn--sm ecv-ov-hero__link" href={isNext ? href('/savings-bill', { ...base, view: 'projected' }) : savingsHref(saved!.bill)}>How it adds up<Icon name="arrow-right" size={14} /></Link>
                 </div>
                 {gridCostRs ? (
                   <Track value={paid / gridCostRs} left={`Paid ${rupees(paid)}`} leftNote={isNext ? 'IEX landed' : 'Solar and IEX'}

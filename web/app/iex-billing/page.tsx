@@ -7,9 +7,9 @@ import { IexBilling } from '@/components/widgets/iex-billing/IexBilling';
 import './iex-billing.css';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'IEX billing' };
+export const metadata = { title: 'Billing account' };
 
-/** IEX billing: the plant's traded days by month, and one combined PDF asking for their money or for an advance. Staff only. */
+/** Billing account (IEX billing): the plant's traded days by month, and one combined PDF asking for their money or for an advance. Staff only. */
 export default async function IexBillingPage() {
   const user = await requireUser('iex_billing');
   const lag = await withUser(user.id, syncLagMinutes);

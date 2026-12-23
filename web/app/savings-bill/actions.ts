@@ -50,6 +50,5 @@ export async function saveBillReading(plantId: number, form: FormData): Promise<
         [plantId, month, tod, ...vals]);
     }
   });
-  revalidatePath('/billing');
   revalidatePath('/savings-bill');
 }
