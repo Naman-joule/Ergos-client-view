@@ -7,7 +7,7 @@
 // authorised signatory). IEX prints money paid as a minus; the report keeps those signs. The tiles show what was paid
 // as positive amounts. Data comes from /api/iex-obligation.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { StatTile } from '@/components/ui/StatTile';
 import { inr } from '@/lib/format';
 
@@ -41,6 +41,11 @@ export function IexObligation({ plantId, month }: { plantId: number; month: stri
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<State>({ status: 'idle' });
   const [picked, setPicked] = useState<string | null>(null);
+  const reportRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (picked) reportRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [picked]);
 
   async function load() {
     setState({ status: 'loading' });
@@ -128,7 +133,7 @@ export function IexObligation({ plantId, month }: { plantId: number; month: stri
               </div>
               <p className="eg-muted ecv-footnote">IEX lists a market only for the days it has a report for. Days with no trades in a market are not in its list.</p>
 
-              {day ? <DailyReport day={day} report={report} /> : null}
+              {day ? <DailyReport ref={reportRef} day={day} report={report} /> : null}
             </>
           ) : null}
         </div>
@@ -143,7 +148,7 @@ function marketsLine(markets: MarketTotals[]) {
 }
 
 /** One delivery date in one market, laid out as IEX's Daily Obligation Summary Report: page 1 and page 2, as two sheets. */
-function DailyReport({ day, report }: { day: Day; report: Report }) {
+function DailyReport({ day, report, ref }: { day: Day; report: Report; ref?: Ref<HTMLDivElement> }) {
   const entityId = day.entityId ?? report.entityId;
   const entityName = day.entityName ?? report.entityName;
   const portfolioId = day.portfolioId ?? report.portfolioId;
@@ -153,7 +158,7 @@ function DailyReport({ day, report }: { day: Day; report: Report }) {
   const tradeMwh = day.buyMwh + day.sellMwh;
 
   return (
-    <div className="ecv-iex-day">
+    <div ref={ref} className="ecv-iex-day">
       {/* Page 1: the summary */}
       <section className="ecv-iex-page" aria-label={`${report.title}, ${day.market}, page 1, ${day.date}`}>
         <header className="ecv-iex-page__head">

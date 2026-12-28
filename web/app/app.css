@@ -5523,6 +5523,7 @@ a.ecv-bill-rows__row:hover {
   background: var(--surface-2);
 }
 .ecv-iex-day {
+  scroll-margin-top: 96px;
   display: flex;
   flex-direction: column;
   gap: 24px;
