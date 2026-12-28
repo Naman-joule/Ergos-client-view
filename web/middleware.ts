@@ -8,10 +8,10 @@ export async function middleware(req: NextRequest) {
   const id = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (id) {
     const res = NextResponse.next();
-    // remember the plant last viewed (?client=&plant=), so pages opened from the menu stay on it;
+    // remember the plant last viewed (?client=&plant=, or plant=all for the group), so pages opened from the menu stay on it;
     // the pages still check access, this only picks a default
     const c = req.nextUrl.searchParams.get('client'), p = req.nextUrl.searchParams.get('plant');
-    if (c && p && /^\d+$/.test(c) && /^\d+$/.test(p) && !req.nextUrl.pathname.startsWith('/api/')) {
+    if (c && p && /^\d+$/.test(c) && /^(\d+|all)$/.test(p) && !req.nextUrl.pathname.startsWith('/api/')) {
       res.cookies.set('ecv_scope', `${c}:${p}`, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 30 * 86400 });
     }
     // and the bill month picked on the pages that share one (Overview, Energy, Savings & bill), so they open on it too

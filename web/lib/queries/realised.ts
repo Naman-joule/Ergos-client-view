@@ -67,6 +67,9 @@ export interface RealisedInputs {
     solarKwh: number; solarUsedKwh: number; solarSurplusKwh: number;
   };
   trades: { clearedKwh: number; avgMcp: number | null; days: number; from: string | null; to: string | null };
+  /** what the DISCOM set off for the consumption month (its cap and window moves); added by lib/queries/settlement.ts
+   *  loadRealised. Absent or null: every settled unit is counted. */
+  setOff?: import('../realised-bill').DiscomSetOff | null;
   /** the OA month's IEX cost from the obligation reports */
   obligation: {
     costRs: number;                              // reports + statements + trade-priced days, before CSS

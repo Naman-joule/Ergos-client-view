@@ -49,8 +49,9 @@ test('Nov 2026 estimate builds slot inputs and feeds billSavings cleanly', () =>
     priorTod,
   });
 
-  assert.equal(assumptions.fppaSource, 'prior-bill');
-  assert.equal(assumptions.fppaPct, -9.17);
+  // November 2026's FPPA is set in the app (lib/settled.ts), so it wins over the prior bill's −9.17
+  assert.equal(assumptions.fppaSource, 'override');
+  assert.equal(assumptions.fppaPct, -3.32);
   assert.equal(assumptions.fixedRs, 1239750);
   assert.equal(assumptions.tariffSource, 'tariff');
   assert.equal(tod.length, 4);
@@ -142,4 +143,14 @@ test('estimateMeterRange excludes partial today and estimateAheadDays scales inc
   // Complete month or zero meter days -> 0 projected days
   assert.equal(estimateAheadDays('2026-11', 30), 0);
   assert.equal(estimateAheadDays('2026-11', 0), 0);
+});
+
+test('a month with no FPPA set in the app takes the prior read bill’s', () => {
+  const { assumptions } = buildEstimatedBillInputs({
+    month: '2026-12', oaMonth: '2026-11', issueMonth: '2027-01', state: 'Uttar Pradesh',
+    windows: upWindowsFor('2026-12'), demandByBlock: new Array<number>(96).fill(10000),
+    tariff: winterTariff, upsldc, priorHeader, priorTod,
+  });
+  assert.equal(assumptions.fppaSource, 'prior-bill');
+  assert.equal(assumptions.fppaPct, -9.17);
 });

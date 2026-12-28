@@ -3,7 +3,7 @@ import { jwtVerify } from 'jose/jwt/verify';
 import type { Query } from './db';
 import type { PlantRow } from './queries/scope';
 import { loadEnergyAccount } from './queries/upsldc';
-import { loadRealisedInputs } from './queries/realised';
+import { loadRealised as loadRealisedInputs } from './queries/settlement';
 import { loadBillMonth } from './queries/savings';
 import { billSavings } from './realised-bill';
 import { addMonths, billFor } from './bill-month';

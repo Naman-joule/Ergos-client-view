@@ -3,6 +3,7 @@ import { addMonths } from '@/lib/bill-month';
 import { daysInMonth } from '@/lib/oa-timeline';
 import { withUser } from '@/lib/db';
 import { loadOaBuckets, loadOaScale, loadOaSeries, type OaScale } from '@/lib/queries/settlement';
+import { loadGroupSeries } from '@/lib/queries/group';
 import { isYmd, istToday } from '@/lib/time';
 import { isDbId } from '@/lib/db-id';
 
@@ -34,6 +35,18 @@ export async function GET(req: Request) {
   const day = sp.get('day');
   const today = istToday();
   const current = today.slice(0, 7);
+
+  // the group Overview's timeline: every listed plant's series, in the order asked (null for one the user can't see)
+  if (sp.has('plants') && sp.get('series') === '1') {
+    const ids = (sp.get('plants') ?? '').split(',').map(Number);
+    const reqMonth = sp.get('month');
+    if (!ids.length || ids.length > 50 || !ids.every(isDbId)
+      || (reqMonth != null && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(reqMonth) || reqMonth > addMonths(current, 1)))) {
+      return json(400, { error: 'Bad request.' });
+    }
+    return json(200, { series: await loadGroupSeries(user.id, ids, reqMonth ?? undefined) });
+  }
+
   if (!isDbId(plantId)) return json(400, { error: 'Bad request.' });
 
   if (sp.get('scale') === '1') {

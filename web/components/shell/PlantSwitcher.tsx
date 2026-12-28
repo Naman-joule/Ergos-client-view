@@ -17,6 +17,12 @@ export interface PlantOption {
 }
 
 type Icons = Record<'factory' | 'pin' | 'check' | 'bolt' | 'search' | 'chevron', string>;
+
+/** The client's whole group, offered first in the list (the Overview only): its link, and whether it is shown now. */
+export interface GroupOption { href: string; selected: boolean; capacity: string }
+
+/** The id the group takes in the switcher's lists: no plant has it. */
+const GROUP_ID = -1;
 const Ico = ({ svg }: { svg: string }) => <span className="ecv-ico" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 
 /**
@@ -24,12 +30,18 @@ const Ico = ({ svg }: { svg: string }) => <span className="ecv-ico" aria-hidden=
  * a searchable list grouped by state, with state filters once there are several states; arrow keys and
  * Enter work throughout.
  */
-export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOption[]; selectedId: number; icons: Icons }) {
+export function PlantSwitcher({ plants, selectedId, icons, group }: { plants: PlantOption[]; selectedId: number; icons: Icons; group?: GroupOption | null }) {
   const router = useRouter();
   const collator = useMemo(() => new Intl.Collator('en-IN', { numeric: true, sensitivity: 'base' }), []);
   const sorted = useMemo(() => [...plants].sort((a, b) => collator.compare(a.name, b.name)), [plants, collator]);
+  const groupOpt: PlantOption | null = group && plants.length > 1 ? {
+    id: GROUP_ID, name: 'All plants', location: 'Group', capacity: group.capacity, voltage: `${plants.length} plants`,
+    state: '', autoTrading: false, href: group.href,
+  } : null;
+  const onGroup = !!groupOpt && !!group?.selected;
+  const selId = onGroup ? GROUP_ID : selectedId;
   const index = Math.max(0, sorted.findIndex((p) => p.id === selectedId));
-  const current = sorted[index]!;
+  const current = onGroup ? groupOpt! : sorted[index]!;
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -58,13 +70,17 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
     if (inView.size < 2) return [{ state: null as string | null, items: filtered }];
     return states.map(([s]) => ({ state: s as string | null, items: filtered.filter((p) => p.state === s) })).filter((g) => g.items.length);
   }, [filtered, states]);
-  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  // the group comes first, while the list isn't narrowed by a search or a state
+  const showGroup = !!groupOpt && !query.trim() && !state;
+  const flat = useMemo(() => [...(showGroup ? [groupOpt!] : []), ...groups.flatMap((g) => g.items)],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groups, showGroup, groupOpt?.href]);
 
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener('mousedown', close);
-    setActive(Math.max(0, flat.findIndex((p) => p.id === selectedId)));
+    setActive(Math.max(0, flat.findIndex((p) => p.id === selId)));
     requestAnimationFrame(() => {
       search.current?.focus();
       list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -84,10 +100,10 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
           onClick={() => setOpen((o) => !o)} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); } }}>
           <span className="eg-plant__icon ecv-plantsw__icon"><Ico svg={icons.factory} /></span>
           <span className="ecv-client-text">
-            <span className="eg-overline ecv-client-label">Plant{sorted.length > 1 ? ` · ${index + 1} of ${sorted.length}` : ''}</span>
+            <span className="eg-overline ecv-client-label">{onGroup ? `Group · ${sorted.length} plants` : `Plant${sorted.length > 1 ? ` · ${index + 1} of ${sorted.length}` : ''}`}</span>
             <span className="eg-account__name" title={current.name}>{current.name}</span>
             <span className="eg-account__meta ecv-plantsw__meta">
-              {current.capacity} · {current.voltage} · {current.location}{current.autoTrading ? <> · <span title="Auto trading: Joulewise places this plant’s IEX bids every day"><span className="eg-dot eg-dot--live" /> Auto trading</span></> : null}
+              {onGroup ? <>{current.capacity} · every plant added together</> : <>{current.capacity} · {current.voltage} · {current.location}</>}{current.autoTrading ? <> · <span title="Auto trading: Joulewise places this plant’s IEX bids every day"><span className="eg-dot eg-dot--live" /> Auto trading</span></> : null}
             </span>
           </span>
           <span className="ecv-chev" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons.chevron }} />
@@ -116,13 +132,31 @@ export function PlantSwitcher({ plants, selectedId, icons }: { plants: PlantOpti
             </div>
           ) : null}
           <ul className="ecv-options ecv-options--plants" role="listbox" id={listId} aria-label="Plants" ref={list}>
+            {showGroup ? (
+              <li role="presentation">
+                <ul role="presentation" className="ecv-options__items">
+                  <li role="option" aria-selected={onGroup}>
+                    <Link href={groupOpt!.href} className={'ecv-option ecv-option--plant' + (active === 0 ? ' is-active' : '')}
+                      onMouseEnter={() => setActive(0)} onClick={() => setOpen(false)}>
+                      <span className="eg-plant__icon ecv-option__icon"><Ico svg={icons.factory} /></span>
+                      <span className="ecv-option__text">
+                        <b>All plants</b>
+                        <small>The group · {sorted.length} plants added together</small>
+                      </span>
+                      <span className="ecv-option__cap"><Ico svg={icons.bolt} />{groupOpt!.capacity}<small>{sorted.length} plants</small></span>
+                      <span className="ecv-option__check" aria-hidden="true">{onGroup ? <Ico svg={icons.check} /> : null}</span>
+                    </Link>
+                  </li>
+                </ul>
+              </li>
+            ) : null}
             {groups.map((g) => (
               <li key={g.state ?? 'all'} role="presentation">
                 {g.state ? <div className="ecv-options__group"><Ico svg={icons.pin} />{g.state}<span>{g.items.length}</span></div> : null}
                 <ul role="presentation" className="ecv-options__items">
                   {g.items.map((p) => {
                     const i = flat.indexOf(p);
-                    const on = p.id === selectedId;
+                    const on = !onGroup && p.id === selectedId;
                     return (
                       <li key={p.id} role="option" aria-selected={on}>
                         <Link href={p.href} className={'ecv-option ecv-option--plant' + (i === active ? ' is-active' : '')}

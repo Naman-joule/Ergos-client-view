@@ -14,6 +14,10 @@ const summer = [
   { time_period: '19 hrs to 03 hrs', inter_state_schedule_mwh: 70, intra_state_share_mwh: 0, total_share_mwh: 70, total_share_after_losses_mwh: null, report_version: null },
 ];
 const flat = (kwhPerBlock: number) => new Array<number>(96).fill(kwhPerBlock);
+/** consumption in the given blocks only (the other windows draw nothing, so no surplus moves to them) */
+const only = (from: number, to: number, kwhPerBlock: number) => Array.from({ length: 96 }, (_, i) => {
+  const b = i + 1; return (from <= to ? b >= from && b <= to : b >= from || b <= to) ? kwhPerBlock : 0;
+});
 
 test('windows: labels, the season default and UPSLDC periods in the day\'s order', () => {
   assert.equal(windowLabel('05 to 11'), '05:00–11:00');
@@ -60,7 +64,7 @@ test('summer periods pour into the winter window they overlap most; same-season 
 
 test('the drawdown takes IEX first: a bucket with IEX left has used no solar', () => {
   // 05–11 holds 50 MWh IEX and 60 MWh solar after losses; consume 30 000 kWh there (24 blocks)
-  const { buckets } = oaBuckets({ windows: upWindowsFor('2026-10'), rows: summer, demandByBlock: flat(30000 / 24) });
+  const { buckets } = oaBuckets({ windows: upWindowsFor('2026-10'), rows: summer, demandByBlock: only(21, 44, 30000 / 24) });
   const b = buckets[0]!;
   close(b.iexKwh, 50 * K); close(b.solarKwh, 60 * K);
   close(b.demandKwh, 30000);
@@ -72,7 +76,7 @@ test('the drawdown takes IEX first: a bucket with IEX left has used no solar', (
 
 test('consumption beyond the bucket comes from the grid', () => {
   // 23–05 holds 30 MWh IEX only; consume 50 000 kWh there
-  const { buckets } = oaBuckets({ windows: upWindowsFor('2026-10'), rows: summer, demandByBlock: flat(50000 / 24) });
+  const { buckets } = oaBuckets({ windows: upWindowsFor('2026-10'), rows: summer.slice(0, 1), demandByBlock: only(93, 20, 50000 / 24) });
   const b = buckets[3]!;
   close(b.usedKwh, 30 * K); close(b.leftKwh, 0);
   close(b.gridKwh, 50000 - 30 * K);
@@ -127,8 +131,13 @@ test('the settlement page and the buckets agree: windowSettlement nets in the sa
   const { buckets, total } = oaBuckets({ windows, rows, demandByBlock });
   assert.deepEqual(s.slots.map((x) => x.slot), buckets.map((b) => b.label));
   assert.deepEqual(s.slots.map((x) => x.name), ['Normal', 'Normal', 'Peak', 'Off-peak']);
-  s.slots.forEach((x, i) => { close(x.excessIexKwh, buckets[i]!.iexLeftKwh); close(x.excessSolarKwh, buckets[i]!.solarLeftKwh); close(x.gridKwh, buckets[i]!.gridKwh); });
-  close(s.total.excessIexKwh, total.iexLeftKwh); close(s.total.gridKwh, total.gridKwh); close(s.total.demandKwh, total.demandKwh);
+  // the settlement page keeps each window's surplus; the buckets credit it to the other windows (moveSurplus)
+  s.slots.forEach((x, i) => {
+    const b = buckets[i]!;
+    close(x.excessIexKwh + x.excessSolarKwh, b.leftKwh + b.movedOutKwh); close(x.gridKwh, b.gridKwh + b.movedInKwh);
+  });
+  close(s.total.gridKwh, total.gridKwh + total.movedInKwh); close(s.total.demandKwh, total.demandKwh);
+  assert.ok(total.movedOutKwh > 0);
   // by tariff slot the two Normal windows net together and hide the midday excess
   assert.ok(s.total.excessIexKwh > base.total.excessIexKwh);
   assert.equal(s.periods[1]!.slot, '11:00–17:00'); assert.equal(s.periods[1]!.mixed, false);
@@ -140,4 +149,102 @@ test('the settlement page and the buckets agree: windowSettlement nets in the sa
   const days = settleDays({ month: '2026-11', meter, periods: s.periods, throughDay: '2026-11-30', windows: s.slots });
   const sum = (k: 'gridKwh' | 'excessIexKwh' | 'excessSolarKwh') => days.reduce((a, d) => a + (d[k] ?? 0), 0);
   close(sum('gridKwh'), s.total.gridKwh, 1e-3); close(sum('excessIexKwh'), s.total.excessIexKwh, 1e-3); close(sum('excessSolarKwh'), s.total.excessSolarKwh, 1e-3);
+});
+
+test('A65’s November 2026 bill: the cap, the surplus moved to 11–17, and nothing left to bank', async () => {
+  const { billBuckets } = await import('../lib/oa-buckets.ts');
+  const t = (tod: number, hours: string, prev: number, consumption: number, slab: number) => ({ tod, hours, prev_kvah: prev, consumption_kvah: consumption,
+    oa_periphery_kwh: null, available_kvah: null, extra_prev_kvah: null, adjusted_kvah: null, billable_kvah: null, slab_pct: slab, rate: null, amount_rs: null });
+  const tod = [t(1, '05 to 11', 230800, 187400, 0), t(2, '11 to 17', 664800, 543900, 0), t(3, '17 to 23', 302600, 237600, 15), t(4, '23 to 05', 241300, 182600, -15)];
+  // the bill's available kVAh per window, as A and B with no losses and PF 1 (MWh × 1000 = kVAh)
+  const rows = [
+    { time_period: '5 hrs to 11 hrs', inter_state_schedule_mwh: 100, intra_state_share_mwh: 151.711277 },
+    { time_period: '11 hrs to 17 hrs', inter_state_schedule_mwh: 200, intra_state_share_mwh: 145.797794 },
+    { time_period: '17 hrs to 23 hrs', inter_state_schedule_mwh: 64.66677, intra_state_share_mwh: 0 },
+    { time_period: '23 hrs to 5 hrs', inter_state_schedule_mwh: 30.621413, intra_state_share_mwh: 0 },
+  ];
+  const { buckets, total } = billBuckets({ tod, rows, lineLossPct: 0, pf: 1, stu: 0 });
+  close(buckets[0]!.overCapKwh, 20911.277, 0.01);                       // the bill's "extra purchased" (20,911)
+  close(buckets[0]!.movedOutKwh, 43400, 0.01); close(buckets[1]!.movedInKwh, 43400, 0.01);
+  [187400, 389197.794, 64666.77, 30621.413].forEach((v, i) => close(buckets[i]!.usedKwh, v, 0.01));   // adjusted
+  [0, 154702.206, 172933.23, 151978.587].forEach((v, i) => close(buckets[i]!.gridKwh, v, 0.01));     // billable
+  close(total.usedKwh, 671885.977, 0.01);
+  close(total.leftKwh, 0); close(total.bankOutKwh, 0);
+});
+
+test('surplus moves value for value: ÷ 0.85 into off-peak, ÷ 1.15 into peak, same-rate windows first', async () => {
+  const { oaBuckets } = await import('../lib/oa-buckets.ts');
+  const windows = [{ tod: 1, hours: '05 to 11', name: 'Normal' }, { tod: 2, hours: '11 to 17', name: 'Normal' },
+    { tod: 3, hours: '17 to 23', name: 'Peak' }, { tod: 4, hours: '23 to 05', name: 'Off-peak' }];
+  const row = (p: string, solar: number) => ({ time_period: p, inter_state_schedule_mwh: 0, intra_state_share_mwh: solar });
+  // 11–17 holds 100 MWh of solar (no losses, so kWh = MWh × 1000) and uses none: only off-peak draws
+  const off = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: only(93, 20, 1_000_000 / 32), stu: 0, wheeling: 0 });
+  close(off.buckets[1]!.movedOutKwh, 100000); close(off.buckets[3]!.movedInKwh, 100000 / 0.85);
+  // only peak draws, and less than it would take: the rest stays to bank
+  const peak = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: only(69, 92, 46000 / 24), stu: 0, wheeling: 0 });
+  close(peak.buckets[2]!.movedInKwh, 46000); close(peak.buckets[2]!.gridKwh, 0);
+  close(peak.buckets[1]!.movedOutKwh, 46000 * 1.15); close(peak.buckets[1]!.solarLeftKwh, 100000 - 46000 * 1.15);
+  close(peak.total.bankOutKwh, (100000 - 46000 * 1.15) * 0.92);
+  // a Normal window with room takes before peak and off-peak
+  const all = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: flat(1000), stu: 0, wheeling: 0 });
+  close(all.buckets[0]!.movedInKwh, 24000); close(all.buckets[3]!.movedInKwh, 24000); close(all.buckets[2]!.movedInKwh, 24000);
+  close(all.buckets[1]!.movedOutKwh, 24000 + 24000 * 0.85 + 24000 * 1.15);
+  // 11–17 uses 24,000 itself first
+  close(all.buckets[1]!.solarUsedKwh, 24000);
+  close(all.buckets[1]!.solarLeftKwh, 100000 - 24000 - 24000 - 24000 * 0.85 - 24000 * 1.15);
+});
+
+test('the cap: OA over the window’s OA-month consumption lapses, IEX and solar in proportion', async () => {
+  const { oaBuckets } = await import('../lib/oa-buckets.ts');
+  const windows = [{ tod: 1, hours: '05 to 11', name: 'Normal' }];
+  const rows = [{ time_period: '5 hrs to 11 hrs', inter_state_schedule_mwh: 30, intra_state_share_mwh: 70 }];
+  const { buckets } = oaBuckets({ windows, rows, demandByBlock: flat(0), stu: 0, wheeling: 0, cap: new Map([[1, 80000]]) });
+  close(buckets[0]!.overCapKwh, 20000); close(buckets[0]!.iexLeftKwh, 24000); close(buckets[0]!.solarLeftKwh, 56000);
+  close(buckets[0]!.bankOutKwh, 56000 * 0.92);
+  close(buckets[0]!.deliveredKwh, 100000);
+});
+
+test('a read bill’s printed credits decide which window takes the surplus (C1, October 2026: into off-peak)', async () => {
+  const { billBuckets } = await import('../lib/oa-buckets.ts');
+  const t = (tod: number, hours: string, prev: number, consumption: number, slab: number, adjusted: number) => ({ tod, hours, prev_kvah: prev,
+    consumption_kvah: consumption, oa_periphery_kwh: null, available_kvah: null, extra_prev_kvah: null, adjusted_kvah: adjusted, billable_kvah: null,
+    slab_pct: slab, rate: null, amount_rs: null });
+  // available 72,421 / 366,006 / 37,545 / 12,287 kVAh; 11–17 capped at 337,110 (28,896 over), 313,620 left after its own 23,490
+  const tod = [t(5, '05 to 11', 999999, 211050, 0, 72421), t(6, '11 to 17', 337110, 23490, 0, 23490),
+    t(7, '17 to 23', 999999, 209970, 15, 37545), t(8, '23 to 05', 999999, 953790, -15, 381252)];
+  const rows = [
+    { time_period: '5 hrs to 11 hrs', inter_state_schedule_mwh: 72.421, intra_state_share_mwh: 0 },
+    { time_period: '11 hrs to 17 hrs', inter_state_schedule_mwh: 366.006, intra_state_share_mwh: 0 },
+    { time_period: '17 hrs to 23 hrs', inter_state_schedule_mwh: 37.545, intra_state_share_mwh: 0 },
+    { time_period: '23 hrs to 5 hrs', inter_state_schedule_mwh: 12.287, intra_state_share_mwh: 0 },
+  ];
+  const { buckets } = billBuckets({ tod, rows, lineLossPct: 0, pf: 1, stu: 0 });
+  close(buckets[1]!.overCapKwh, 28896); close(buckets[1]!.movedOutKwh, 313620);
+  close(buckets[0]!.movedInKwh, 0); close(buckets[3]!.movedInKwh, 313620 / 0.85, 0.5);
+  close(buckets[3]!.usedKwh, 381252, 0.5);
+  close(buckets[0]!.gridKwh, 211050 - 72421);
+});
+
+test('the DISCOM’s set-off, A65 November 2026: Σ adjusted kVAh × ToD rate = the bill’s energy saved', async () => {
+  const { billBuckets } = await import('../lib/oa-buckets.ts');
+  const { discomSetOff } = await import('../lib/oa-buckets.ts');
+  const t = (tod: number, hours: string, prev: number, consumption: number, slab: number, adjusted: number) => ({ tod, hours, prev_kvah: prev,
+    consumption_kvah: consumption, oa_periphery_kwh: null, available_kvah: null, extra_prev_kvah: null, adjusted_kvah: adjusted, billable_kvah: null,
+    slab_pct: slab, rate: null, amount_rs: null });
+  const tod = [t(1, '05 to 11', 230800, 187400, 0, 187400), t(2, '11 to 17', 664800, 543900, 0, 389197.794),
+    t(3, '17 to 23', 302600, 237600, 15, 64666.77), t(4, '23 to 05', 241300, 182600, -15, 30621.413)];
+  const rows = [
+    { time_period: '5 hrs to 11 hrs', inter_state_schedule_mwh: 112.249, intra_state_share_mwh: 139.462277 },
+    { time_period: '11 hrs to 17 hrs', inter_state_schedule_mwh: 139.479, intra_state_share_mwh: 206.318794 },
+    { time_period: '17 hrs to 23 hrs', inter_state_schedule_mwh: 63.683, intra_state_share_mwh: 0.98377 },
+    { time_period: '23 hrs to 5 hrs', inter_state_schedule_mwh: 30.621413, intra_state_share_mwh: 0 },
+  ];
+  const { buckets } = billBuckets({ tod, rows, lineLossPct: 0, pf: 1, stu: 0 });
+  const rateOf = (h: number) => (h >= 17 && h < 23 ? 7.82 : h >= 23 || h < 5 ? 5.78 : 6.8);
+  const tariff = Array.from({ length: 96 }, (_, i) => ({ block: i + 1, tod: null, baseRate: rateOf(Math.floor(i / 4)), fppcaPct: -3.32 }));
+  const so = discomSetOff(buckets, tariff, 'bill', '112630001226')!;
+  close(so.units, 671885.977, 1);
+  close(so.gridRs, 4603551, 10);
+  close(so.overCap, 20911.277, 1);
+  close(so.moved, 43400, 1);
 });

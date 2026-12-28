@@ -7,6 +7,14 @@
 // October's winter windows). The consumption month's metered consumption over the window's own blocks then draws
 // the bucket down, IEX first and then solar (settleAgainst); what the bucket can't cover comes from the grid, and
 // what's left in it is excess (or, while the month runs, not used yet).
+//
+// The DISCOM's rules (PVVNL OA adjustment bill, e.g. A65's November 2026), applied in every month:
+//   1. a window's OA is capped at the window's consumption in the OA month: what's over ("extra purchased OA") lapses;
+//   2. the rest (and solar banked in) is set against this month's consumption in the window: IEX, banked, then solar;
+//   3. what a window has left is credited to the month's other windows that still draw on the grid, value for value at
+//      their ToD rates: units × (1 + slab of the giving window) ÷ (1 + slab of the taking one), so ÷ 0.85 into off-peak
+//      and ÷ 1.15 into peak. Same-rate windows take first, then cheaper, then dearer (the rupees are the same either way);
+//   4. only solar still left after that is banked into the next month (lib/oa-banking.ts).
 
 import {
   STU_LOSS, WHEELING_LOSS, addFigures, periodBlocks, settleAgainst, zeroFigures, type SettlementSlot, type TodSettlement,
@@ -39,16 +47,34 @@ export interface OaBucket {
   demandKwh: number;
   /** OA carried in from the month before and used (bill months only) */
   carriedKwh: number;
-  iexUsedKwh: number; solarUsedKwh: number; usedKwh: number;
-  /** left in the bucket: excess (IEX first, as the bill splits it) */
-  iexLeftKwh: number; solarLeftKwh: number; leftKwh: number;
+  /** solar banked in from the month before: its surplus in this window × (1 − 8%); used after IEX, before this
+   *  month's solar, and lapses when it isn't used (lib/oa-banking.ts) */
+  bankKwh: number;
+  /** consumption met in the window: its own IEX, banked and solar, and what other windows credited in (movedInKwh) */
+  iexUsedKwh: number; bankUsedKwh: number; solarUsedKwh: number; usedKwh: number;
+  /** left in the bucket: excess (IEX first, as the bill splits it); banked solar left lapses */
+  iexLeftKwh: number; bankLeftKwh: number; solarLeftKwh: number; leftKwh: number;
+  /** this month's solar left, banked into the same window next month: solarLeftKwh × (1 − 8%) */
+  bankOutKwh: number;
   /** consumption the bucket couldn't cover */
   gridKwh: number;
+  /** the window's ToD slab, % on the Normal rate (Peak +15, Off-peak −15): the rate the move between windows converts at */
+  slabPct: number;
+  /** the window's consumption in the OA month, the most OA the DISCOM adjusts in it (null when not known: no cap) */
+  capKwh: number | null;
+  /** OA (IEX and solar, in proportion) over the cap: "extra purchased", not adjusted, lapses */
+  overCapKwh: number;
+  /** left after this window's own consumption and credited to other windows of the month (this window's units); the
+   *  IEX part of it (the rest is solar, or banked solar) */
+  movedOutKwh: number; movedOutIexKwh: number;
+  /** credited in from other windows' surplus, in this window's units (value for value at the ToD rates): part of usedKwh.
+   *  Split by source, so it shows as the IEX or solar it is (banked solar credited counts as solar) */
+  movedInKwh: number; movedInIexKwh: number; movedInSolarKwh: number;
   /** used ÷ delivered, 0–1 (null when nothing was delivered) */
   usedShare: number | null;
 }
 
-export type OaBucketTotal = Omit<OaBucket, 'tod' | 'label' | 'name' | 'blocks' | 'hours' | 'periods'>;
+export type OaBucketTotal = Omit<OaBucket, 'tod' | 'label' | 'name' | 'blocks' | 'hours' | 'periods' | 'slabPct' | 'capKwh'>;
 
 /** A month's realised figures the buckets price with: IEX and solar cost and units, and each UPSLDC period's grid
  *  cost (its own ToD tariff) and units. */
@@ -107,6 +133,24 @@ export function oaBucketCost(c: OaCostsIn, periods: string[], bought: { iex: num
 }
 
 const num = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** The banking loss on surplus solar carried into the next month, as a fraction: 8% */
+export const BANKING_LOSS = 0.08;
+
+/**
+ * A window's consumption met in order: IEX, then solar banked in from the month before, then this month's solar;
+ * the grid covers the rest. With nothing banked it is settleAgainst's netting (IEX first, then solar).
+ */
+export function settle3(iexKwh: number, bankKwh: number, solarKwh: number, demandKwh: number) {
+  let rest = Math.max(0, demandKwh);
+  const iexUsedKwh = Math.min(iexKwh, rest); rest -= iexUsedKwh;
+  const bankUsedKwh = Math.min(bankKwh, rest); rest -= bankUsedKwh;
+  const solarUsedKwh = Math.min(solarKwh, rest); rest -= solarUsedKwh;
+  return {
+    iexUsedKwh, bankUsedKwh, solarUsedKwh, gridKwh: rest,
+    iexLeftKwh: iexKwh - iexUsedKwh, bankLeftKwh: bankKwh - bankUsedKwh, solarLeftKwh: solarKwh - solarUsedKwh,
+  };
+}
 const hh = (block: number) => `${String(Math.floor((block - 1) / 4)).padStart(2, '0')}:${String(((block - 1) % 4) * 15).padStart(2, '0')}`;
 const endOf = (block: number) => (block === 96 ? '24:00' : hh(block + 1));
 
@@ -116,27 +160,87 @@ export function windowLabel(hours: string): string {
   return b.length ? `${hh(b[0]!)}–${endOf(b[b.length - 1]!)}` : hours;
 }
 
+/** The DISCOM's ToD slab for a window by its name (PVVNL: Peak +15%, Off-peak −15%), when the bill doesn't give it. */
+export const UP_TOD_SLAB_PCT = 15;
+export const slabOfName = (name: string | null | undefined) =>
+  name === 'Peak' ? UP_TOD_SLAB_PCT : name === 'Off-peak' ? -UP_TOD_SLAB_PCT : 0;
+
 function bucketOf(tod: number, label: string, name: string | null, blocks: number[], periods: string[],
-  iexKwh: number, solarKwh: number, demandKwh: number, carriedKwh = 0): OaBucket {
-  const s = settleAgainst(iexKwh, solarKwh, demandKwh);
-  const deliveredKwh = iexKwh + solarKwh;
-  const usedKwh = s.iexUsedKwh + s.solarUsedKwh;
+  iexKwh: number, solarKwh: number, demandKwh: number, carriedKwh = 0, bankKwh = 0,
+  capKwh: number | null = null, slabPct = slabOfName(name)): OaBucket {
+  // 1. the cap: OA over the window's OA-month consumption lapses (IEX and solar in proportion)
+  const oa = iexKwh + solarKwh;
+  const keep = capKwh != null && oa > Math.max(0, capKwh) ? Math.max(0, capKwh) / oa : 1;
+  // 2. this month's consumption in the window: IEX, banked, then solar
+  const s = settle3(iexKwh * keep, bankKwh, solarKwh * keep, demandKwh);
+  const deliveredKwh = iexKwh + bankKwh + solarKwh;
   return {
     tod, label, name, blocks, hours: blocks.length / 4, periods,
-    iexKwh, solarKwh, deliveredKwh, demandKwh, carriedKwh,
-    iexUsedKwh: s.iexUsedKwh, solarUsedKwh: s.solarUsedKwh, usedKwh,
-    iexLeftKwh: s.excessIexKwh, solarLeftKwh: s.excessSolarKwh, leftKwh: s.excessKwh,
-    gridKwh: s.gridKwh, usedShare: deliveredKwh > 0 ? usedKwh / deliveredKwh : null,
+    iexKwh, solarKwh, deliveredKwh, demandKwh, carriedKwh, bankKwh,
+    iexUsedKwh: s.iexUsedKwh, bankUsedKwh: s.bankUsedKwh, solarUsedKwh: s.solarUsedKwh, usedKwh: 0,
+    iexLeftKwh: s.iexLeftKwh, bankLeftKwh: s.bankLeftKwh, solarLeftKwh: s.solarLeftKwh, leftKwh: 0, bankOutKwh: 0,
+    gridKwh: s.gridKwh, usedShare: null,
+    slabPct, capKwh, overCapKwh: oa * (1 - keep), movedOutKwh: 0, movedOutIexKwh: 0, movedInKwh: 0, movedInIexKwh: 0, movedInSolarKwh: 0,
   };
+}
+
+/** A bucket's figures that follow from the rest: used, left, banked out and the used share. */
+function finish(b: OaBucket): OaBucket {
+  b.usedKwh = b.iexUsedKwh + b.bankUsedKwh + b.solarUsedKwh + b.movedInKwh;
+  b.leftKwh = b.iexLeftKwh + b.bankLeftKwh + b.solarLeftKwh;
+  b.bankOutKwh = b.solarLeftKwh * (1 - BANKING_LOSS);
+  const ownUsed = b.iexUsedKwh + b.bankUsedKwh + b.solarUsedKwh + b.movedOutKwh;
+  b.usedShare = b.deliveredKwh > 0 ? ownUsed / b.deliveredKwh : null;
+  return b;
+}
+
+/**
+ * 3. What each window has left goes to the month's other windows that still draw on the grid, value for value: x
+ * units out of a window at slab s become x × (1 + s) ÷ (1 + s′) units in a window at slab s′. Same-rate windows take
+ * first, then cheaper (off-peak), then dearer (peak), each in the day's order. Banked solar left goes first (it would
+ * lapse), then IEX, then solar, so solar stays to be banked only when no window can take it. Never cyclic: a window
+ * with anything left has no grid. The buckets are changed in place.
+ */
+export function moveSurplus(buckets: OaBucket[], room?: Map<number, number>): void {
+  const wins = buckets.filter((b) => b.tod !== 0);
+  // a read bill prints where it credited the surplus: each window takes no more than the bill shows it taking
+  const left = room ? new Map(room) : null;
+  const space = (v: OaBucket) => Math.min(v.gridKwh, left ? left.get(v.tod) ?? 0 : Infinity);
+  const rank = (g: OaBucket, v: OaBucket) => (v.slabPct === g.slabPct ? 0 : v.slabPct < g.slabPct ? 1 : 2);
+  for (const g of wins) {
+    const takers = wins.filter((v) => v !== g).sort((a, b) => rank(g, a) - rank(g, b) || b.slabPct - a.slabPct || a.tod - b.tod);
+    for (const src of ['bankLeftKwh', 'iexLeftKwh', 'solarLeftKwh'] as const) {
+      for (const v of takers) {
+        if (g[src] <= 1e-9) break;
+        const fg = 1 + g.slabPct / 100, fv = 1 + v.slabPct / 100;
+        const give = Math.min(g[src], (space(v) * fv) / fg);
+        if (give <= 1e-9) continue;
+        const got = (give * fg) / fv;
+        g[src] -= give; g.movedOutKwh += give;
+        v.movedInKwh += got; v.gridKwh = Math.max(0, v.gridKwh - got);
+        if (src === 'iexLeftKwh') { v.movedInIexKwh += got; g.movedOutIexKwh += give; } else v.movedInSolarKwh += got;
+        if (left) left.set(v.tod, Math.max(0, (left.get(v.tod) ?? 0) - got));
+      }
+    }
+  }
+}
+
+/** A window's OA-month consumption per window, from that month's consumption per block (the cap; kWh). */
+export function capFromBlocks(demandByBlock: number[], windows: { tod: number; hours: string | null }[]): Map<number, number> {
+  return new Map(windows.map((w) => [w.tod, slotBlocks(w.hours).reduce((a, b) => a + num(demandByBlock[b - 1]), 0)]));
 }
 
 /**
  * The buckets, in the windows' order, and their sums. `demandByBlock[i]` is block i + 1's metered kWh summed over
  * the consumption month; `nameOfBlock` gives a block's ToD name for the label.
  */
-export function oaBuckets({ windows, rows, demandByBlock, nameOfBlock, stu = STU_LOSS, wheeling = WHEELING_LOSS }: {
+export function oaBuckets({ windows, rows, demandByBlock, nameOfBlock, stu = STU_LOSS, wheeling = WHEELING_LOSS, bankIn, cap }: {
   windows: BucketWindowIn[]; rows: BucketRowIn[]; demandByBlock: number[];
   nameOfBlock?: (block: number) => string | null; stu?: number; wheeling?: number;
+  /** solar banked in from the month before, per window (tod → kWh, after the banking loss): see oa-banking.ts */
+  bankIn?: Map<number, number>;
+  /** each window's consumption in the OA month (tod → kWh): its OA over that lapses. None known: no cap */
+  cap?: Map<number, number> | null;
 }): { buckets: OaBucket[]; total: OaBucketTotal } {
   const k = (1 - stu) * (1 - wheeling) * 1000;
   const wins = windows.filter((w) => slotBlocks(w.hours).length);
@@ -155,7 +259,8 @@ export function oaBuckets({ windows, rows, demandByBlock, nameOfBlock, stu = STU
   const buckets = wins.map((w) => {
     const blocks = slotBlocks(w.hours);
     const f = fill.get(w.tod) ?? { iex: 0, solar: 0, periods: [] };
-    return bucketOf(w.tod, windowLabel(w.hours), w.name ?? nameOfBlock?.(blocks[0]!) ?? null, blocks, f.periods, f.iex, f.solar, demandOver(blocks));
+    return bucketOf(w.tod, windowLabel(w.hours), w.name ?? nameOfBlock?.(blocks[0]!) ?? null, blocks, f.periods, f.iex, f.solar, demandOver(blocks),
+      0, bankIn?.get(w.tod) ?? 0, cap?.get(w.tod) ?? null);
   });
   // periods in no window: kept, so no energy goes missing; consumption outside every window is theirs to draw on
   const other = fill.get(0);
@@ -164,7 +269,8 @@ export function oaBuckets({ windows, rows, demandByBlock, nameOfBlock, stu = STU
     const blocks = Array.from({ length: 96 }, (_, i) => i + 1).filter((b) => !covered.has(b));
     buckets.push(bucketOf(0, 'Other', null, blocks, other.periods, other.iex, other.solar, demandOver(blocks)));
   }
-
+  moveSurplus(buckets);
+  buckets.forEach(finish);
   return { buckets, total: totalOf(buckets) };
 }
 
@@ -205,28 +311,36 @@ export function windowSettlement(base: TodSettlement, { windows, demandByBlock, 
   return { periods, slots, total, pf: base.pf };
 }
 
+/** The figures of a bucket that add up across windows (and across plants, for the group). */
+export const BUCKET_SUM_KEYS = ['iexKwh', 'solarKwh', 'deliveredKwh', 'demandKwh', 'carriedKwh', 'bankKwh', 'iexUsedKwh', 'bankUsedKwh',
+  'solarUsedKwh', 'usedKwh', 'iexLeftKwh', 'bankLeftKwh', 'solarLeftKwh', 'leftKwh', 'bankOutKwh', 'gridKwh',
+  'overCapKwh', 'movedOutKwh', 'movedOutIexKwh', 'movedInKwh', 'movedInIexKwh', 'movedInSolarKwh'] as const;
+
 function totalOf(buckets: OaBucket[]): OaBucketTotal {
   const total: OaBucketTotal = {
-    iexKwh: 0, solarKwh: 0, deliveredKwh: 0, demandKwh: 0, carriedKwh: 0, iexUsedKwh: 0, solarUsedKwh: 0, usedKwh: 0,
-    iexLeftKwh: 0, solarLeftKwh: 0, leftKwh: 0, gridKwh: 0, usedShare: null,
+    iexKwh: 0, solarKwh: 0, deliveredKwh: 0, demandKwh: 0, carriedKwh: 0, bankKwh: 0, iexUsedKwh: 0, bankUsedKwh: 0, solarUsedKwh: 0, usedKwh: 0,
+    iexLeftKwh: 0, bankLeftKwh: 0, solarLeftKwh: 0, leftKwh: 0, bankOutKwh: 0, gridKwh: 0, usedShare: null,
+    overCapKwh: 0, movedOutKwh: 0, movedOutIexKwh: 0, movedInKwh: 0, movedInIexKwh: 0, movedInSolarKwh: 0,
   };
-  for (const b of buckets) {
-    for (const key of ['iexKwh', 'solarKwh', 'deliveredKwh', 'demandKwh', 'carriedKwh', 'iexUsedKwh', 'solarUsedKwh', 'usedKwh',
-      'iexLeftKwh', 'solarLeftKwh', 'leftKwh', 'gridKwh'] as const) total[key] += b[key];
-  }
-  total.usedShare = total.deliveredKwh > 0 ? total.usedKwh / total.deliveredKwh : null;
+  for (const b of buckets) for (const key of BUCKET_SUM_KEYS) total[key] += b[key];
+  // the month's OA that went to consumption, in its own windows or credited to others (the units it went out as)
+  const ownUsed = total.iexUsedKwh + total.bankUsedKwh + total.solarUsedKwh + total.movedOutKwh;
+  total.usedShare = total.deliveredKwh > 0 ? ownUsed / total.deliveredKwh : null;
   return total;
 }
 
 /**
  * The buckets from a read DISCOM bill, in kVAh as the bill settles them: each of the bill's ToD windows filled with
- * A (IEX) and B (solar) of the UPSLDC periods it takes × (1 − STU) × (1 − the bill's line loss) ÷ its PF, set against
- * the window's consumption less the OA carried in from the month before (set off first). The grid left is the
- * bill's billable units (bill-savings checks the two agree).
+ * A (IEX) and B (solar) of the UPSLDC periods it takes × (1 − STU) × (1 − the bill's line loss) ÷ its PF, capped at
+ * the window's OA-month consumption the bill prints (prev_kvah: what's over is the bill's "extra purchased", which
+ * lapses), set against the window's consumption, then the surplus credited across windows at the bill's slabs. The
+ * grid left is the bill's billable units.
  */
-export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOfBlock }: {
-  tod: BillTodIn[]; rows: BucketRowIn[]; lineLossPct: number | null; pf: number | null; stu?: number;
+export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOfBlock, bankIn }: {
+  tod: (BillTodIn & { prev_kvah?: number | null })[]; rows: BucketRowIn[]; lineLossPct: number | null; pf: number | null; stu?: number;
   nameOfBlock?: (block: number) => string | null;
+  /** solar banked in from the month before, per window (tod → kVAh, after the banking loss) */
+  bankIn?: Map<number, number>;
 }): { buckets: OaBucket[]; total: OaBucketTotal } {
   const k = ((1 - stu) * (1 - num(lineLossPct) / 100) * 1000) / (pf && pf > 0 ? pf : 1);
   const wins = [...tod].filter((t) => t.hours && slotBlocks(t.hours).length).sort((a, b) => a.tod - b.tod)
@@ -243,13 +357,23 @@ export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOf
     const t = tod.find((x) => x.tod === w.tod)!;
     const blocks = slotBlocks(w.hours);
     const f = fill.get(w.tod) ?? { iex: 0, solar: 0, periods: [] };
-    const consumption = num(t.consumption_kvah);
-    const carried = Math.min(num(t.extra_prev_kvah), consumption);
-    return bucketOf(w.tod, windowLabel(w.hours), slabName(t.slab_pct) ?? nameOfBlock?.(blocks[0]!) ?? null, blocks, f.periods,
-      f.iex, f.solar, consumption - carried, carried);
+    // the cap: the OA-month consumption the bill prints; without it, what the bill calls extra purchased
+    const cap = typeof t.prev_kvah === 'number' ? t.prev_kvah
+      : num(t.extra_prev_kvah) > 0 ? Math.max(0, f.iex + f.solar - num(t.extra_prev_kvah)) : null;
+    const name = slabName(t.slab_pct) ?? nameOfBlock?.(blocks[0]!) ?? null;
+    return bucketOf(w.tod, windowLabel(w.hours), name, blocks, f.periods,
+      f.iex, f.solar, num(t.consumption_kvah), 0, bankIn?.get(w.tod) ?? 0, cap, t.slab_pct ?? slabOfName(name));
   });
   const other = fill.get(0);
   if (other) buckets.push(bucketOf(0, 'Other', null, [], other.periods, other.iex, other.solar, 0));
+  // where the bill credited the surplus: a window adjusted beyond what its own OA met took it (as printed). Without
+  // every window's adjusted units, the same-rate-first order
+  const printed = buckets.filter((b) => b.tod !== 0).map((b) => [b, tod.find((x) => x.tod === b.tod)?.adjusted_kvah] as const);
+  const room = printed.every(([, a]) => typeof a === 'number')
+    ? new Map(printed.map(([b, a]) => [b.tod, Math.max(0, a! - (b.iexUsedKwh + b.bankUsedKwh + b.solarUsedKwh))]))
+    : undefined;
+  moveSurplus(buckets, room);
+  buckets.forEach(finish);
   return { buckets, total: totalOf(buckets) };
 }
 
@@ -302,3 +426,36 @@ export function meterEnd(monthEnd: string, today: string, asOf?: string): string
 
 /** Which OA sources a plant has, over all its months: IEX (UPSLDC's A) and solar (B). */
 export type OaSources = { iex: boolean; solar: boolean };
+
+
+/** What the DISCOM set off for the month, window by window, priced at the bill-issue month's ToD rates. */
+export interface DiscomSetOff {
+  /** 'bill': the read OA adjustment bill (kVAh as billed); 'meter': the plant meter with the DISCOM's rules applied */
+  source: 'bill' | 'meter';
+  billNo: string | null;
+  windows: { label: string; rate: number; units: number; gridRs: number; overCap: number; left: number; movedIn: number; movedOut: number }[];
+  /** grid units the open access replaced (kVAh, or kWh ÷ PF for the meter), and their energy charge, ₹ */
+  units: number; gridRs: number;
+  /** OA over the OA month's use (lapsed), left unused after the moves, and credited between windows, same units */
+  overCap: number; left: number; moved: number;
+}
+
+/** The DISCOM's set-off from the month's OA buckets (lib/oa-buckets.ts: cap, IEX then banked then solar, leftovers
+ *  credited between windows at the ToD rate ratio), each window priced at the ToD rate of the block it starts in.
+ *  `perUnit` turns bucket units into billed units: 1 for a bill (kVAh), 1 ÷ PF for the meter (kWh). Null when a
+ *  window has no rate. */
+export function discomSetOff(buckets: OaBucket[], tariff: { block: number; baseRate: number | null }[], source: DiscomSetOff['source'], billNo: string | null, perUnit = 1): DiscomSetOff | null {
+  const rateOf = new Map(tariff.filter((t) => t.baseRate != null).map((t) => [t.block, t.baseRate!]));
+  const windows: DiscomSetOff['windows'] = [];
+  for (const b of buckets) {
+    if (b.tod === 0 && b.usedKwh <= 0) continue;
+    const rate = rateOf.get(b.blocks[0] ?? -1);
+    if (rate == null) return null;
+    const units = b.usedKwh * perUnit;
+    windows.push({ label: b.label, rate, units, gridRs: units * rate, overCap: b.overCapKwh * perUnit, left: b.leftKwh * perUnit,
+      movedIn: b.movedInKwh * perUnit, movedOut: b.movedOutKwh * perUnit });
+  }
+  if (!windows.length) return null;
+  const add = (k: 'units' | 'gridRs' | 'overCap' | 'left' | 'movedOut') => windows.reduce((a, w) => a + w[k], 0);
+  return { source, billNo, windows, units: add('units'), gridRs: add('gridRs'), overCap: add('overCap'), left: add('left'), moved: add('movedOut') };
+}

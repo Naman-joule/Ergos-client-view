@@ -96,15 +96,17 @@ test('trades after CTU loss against UPSLDC A, per period, and days against the o
   assert.deepEqual(s.dayMismatches.map((d) => d.date), ['2026-07-02', '2026-07-03']);
 });
 
-test('OA carried in is set off first; a slot with more OA than consumption leaves excess, IEX first', () => {
+test('extra purchased lapses (the cap); a slot with more OA than consumption credits its leftover to other slots, IEX first', () => {
   const small = tod.map((t) => t.tod === 1 ? { ...t, consumption_kvah: 100000, extra_prev_kvah: 5000, billable_kvah: 0 } : t);
   const s = billSavings({ header, tod: small, upsldc, blocks: [], days: [], iexCostRs: 0 });
   const x = s.slots[0]!;
-  assert.equal(x.carriedUsedKvah, 5000);
+  assert.equal(x.carriedUsedKvah, 0);
+  close(x.overCapKvah, 5000, 0.001);
   assert.equal(x.gridKvah, 0);
-  // IEX (≈ 57,260 kVAh) fits in the 95,000 left, so the excess is all solar
+  // IEX (≈ 57,260 kVAh) fits in the 100,000 consumed, so what's left is all solar: credited to other slots, or excess
   assert.equal(x.excessIexKvah, 0);
-  close(x.excessSolarKvah, x.iexKvah + x.solarKvah - 95000, 0.001);
+  close(x.excessSolarKvah + x.movedOutKvah, x.iexKvah + x.solarKvah - 5000 - 100000, 0.001);
+  close(s.slots.reduce((a, z) => a + z.movedInKvah, 0) > 0 ? 1 : 0, x.movedOutKvah > 0 ? 1 : 0);
 });
 
 test('billCharges leaves excess demand out of the FPPA, ED and rebate base, and adds no ED when the bill charges none', async () => {

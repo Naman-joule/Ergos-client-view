@@ -1,6 +1,8 @@
 import type { EnergyAccountRow } from './queries/upsldc';
 import type { RealisedInputs } from './queries/realised';
 import { POWER_FACTOR, periodBlocks, realisedSavings, todName, type RealisedSavings, type SavingsPeriodIn } from './settled';
+import type { DiscomSetOff } from './oa-buckets';
+export type { DiscomSetOff };
 
 const n = (v: number | null) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const sum = (rows: EnergyAccountRow[], k: keyof EnergyAccountRow) => rows.reduce((a, r) => a + n(r[k] as number | null), 0);
@@ -26,5 +28,6 @@ export function billSavings(rows: EnergyAccountRow[], inputs: RealisedInputs | n
   return realisedSavings({
     periods, intra: sum(rows, 'intra_state_share_mwh'), inter: sum(rows, 'inter_state_schedule_mwh'),
     pf: inputs?.powerFactor ?? POWER_FACTOR, iexCostRs: ob ? ob.costRs : inputs?.billing.exchangeCostRs ?? 0,
+    setOffGridRs: inputs?.setOff?.gridRs ?? null,
   });
 }
