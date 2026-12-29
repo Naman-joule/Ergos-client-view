@@ -4,7 +4,7 @@ import { inr } from '@/lib/format';
 import { iconSvg } from '@/lib/ui/icon-svg';
 import { resolveLogoUrl } from '@/lib/logo';
 import { ClientSwitcher, type ClientOption } from './ClientSwitcher';
-import { PlantSwitcher, type PlantOption } from './PlantSwitcher';
+import { PlantSwitcher, type AllPlants, type PlantOption } from './PlantSwitcher';
 import { StickyBar } from './StickyBar';
 
 function initials(name: string): string {
@@ -50,9 +50,11 @@ export function scopeIcons() {
  * The page's scope: which client (switcher) and which plant (grid), plus page controls on the right
  * (day pager on Today, period on Savings).
  */
-export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls, below, sticky, denied }: {
+export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls, below, sticky, denied, all }: {
   scope: Scope; client: ClientRow; plant: PlantRow;
   clientHref: (c: ClientRow) => string; plantHref: (p: PlantRow) => string;
+  /** the "All plants" entry of the plant switcher, when the page offers it */
+  all?: AllPlants;
   controls?: ReactNode; below?: ReactNode;
   /** what follows the user down the page; default: the controls, else what's below */
   sticky?: ReactNode;
@@ -70,15 +72,15 @@ export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls
         <div className="ecv-scope__top">
           <div className="ecv-scope__pick">
             <ClientSwitcher clients={clients} currentId={client.client_id} icons={icons.client} />
-            <PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} />
+            <PlantSwitcher plants={plants} selectedId={all?.selected ? 0 : plant.plant_id} icons={icons.plant} all={all} />
           </div>
           {controls ? <div className="ecv-scope__controls">{controls}</div> : null}
         </div>
         {below}
       </section>
       {/* the compact bar carries the plant switcher too, so the plant can be changed from anywhere on the page */}
-      <StickyBar title={<>{plant.name}<small>{client.alias_name || client.name}</small></>}
-        plant={<PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} />}>
+      <StickyBar title={<>{all?.selected ? 'All plants' : plant.name}<small>{client.alias_name || client.name}</small></>}
+        plant={<PlantSwitcher plants={plants} selectedId={all?.selected ? 0 : plant.plant_id} icons={icons.plant} all={all} />}>
         {sticky ?? controls ?? below}
       </StickyBar>
     </>

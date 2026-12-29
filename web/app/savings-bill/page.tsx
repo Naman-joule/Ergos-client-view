@@ -32,6 +32,11 @@ import { BillViewer } from '@/components/widgets/billing/BillViewer';
 import { BillHighlightProvider } from '@/components/widgets/billing/BillHighlight';
 import { BillSummary } from '@/components/widgets/billing/BillSummary';
 import { SbTabs, type SbTab } from '@/components/widgets/billing/SbTabs';
+import { ConsolidatedBilling } from '@/components/widgets/billing/ConsolidatedBilling';
+import { consolidatedOa } from '@/components/widgets/billing/CalculatedBill';
+import { consolidate } from '@/lib/consolidated-billing';
+import { loadPlantMonths } from '@/lib/queries/consolidated';
+import { billSavings } from '@/lib/realised-bill';
 import { Card } from '@/components/ui/Card';
 import { Empty, Notice } from '@/components/ui/Empty';
 import { Icon } from '@/components/ui/Icon';
@@ -62,18 +67,36 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
     view: canSavings ? sp.view : undefined,
     bill: sp.bill ?? (sp.from ? undefined : await rememberedMonth()),
   }, today);
-  const projected = asked.view === 'projected';
+  // "All plants" (?plant=all) is the consolidated view: realised only, no bill documents
+  const allPlants = sp.plant === 'all';
+  const projected = asked.view === 'projected' && !allPlants;
   const months = resolveBillingMonths(sp.months);
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
     const sel = resolveSelection(scope, { client: sp.client, plant: sp.plant }, await rememberedScope());
     const lag = await syncLagMinutes(q);
-    if (!sel) return { scope, sel: null, lag } as const;
+    if (!sel) return { scope, sel: null, lag, consolidated: null, firstAccount: null } as const;
     const loaded = await loadSpec(q, sel.client.client_id);
     const plantId = sel.plant.plant_id, plantName = sel.plant.name;
     const dataTo = await lastReading(q, plantId);
     let bm: BillMonth = asked;
+
+    // "All plants": each plant's figures for the month, summed on the page; the single-plant parts below are skipped
+    if (allPlants) {
+      const consolidated = await loadPlantMonths(q, sel.plants, bm, { savings: canSavings && !projected, billing: canBilling });
+      // the earliest energy account of any plant: the month picker lists back to it, as it does for one plant
+      let firstAccount: string | null = null;
+      for (const p of sel.plants) {
+        const f = await earliestEnergyAccountMonth(q, p.plant_id);
+        if (f && (!firstAccount || f < firstAccount)) firstAccount = f;
+      }
+      return {
+        scope, sel, lag, loaded, dataTo, bm, consolidated, firstAccount, savings: null, discom: null,
+        billFiles: { month: null, files: [] } as Awaited<ReturnType<typeof loadBillFiles>>,
+        billPages: [] as Awaited<ReturnType<typeof loadBillPages>>,
+      };
+    }
 
     // ---- savings
     type Savings =
@@ -110,7 +133,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
       billFiles = await loadBillFiles(q, plantId, discom?.reading.consumption_month ?? bm.bill);
       billPages = await loadBillPages(q, billFiles.files.map((f) => f.id));
     }
-    return { scope, sel, lag, loaded, dataTo, bm, savings, discom, billFiles, billPages } as const;
+    return { scope, sel, lag, loaded, dataTo, bm, savings, discom, billFiles, billPages, consolidated: null, firstAccount: null };
   });
 
   if (!view.sel) {
@@ -121,12 +144,15 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
     );
   }
   const { sel, loaded, bm, savings, discom, billFiles, billPages } = view;
+  const consolidated = sel.all && view.consolidated ? consolidate(view.consolidated, billSavings) : null;
+  const oa = sel.all && view.consolidated ? consolidatedOa(view.consolidated.flatMap((p) => (p.discom ? [p.discom] : []))) : null;
   const bill = monthLabel(bm.bill);
   const tradeMonth = monthLabel(addMonths(bm.bill, -1));
-  const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
+  const base = { client: sel.client.client_id, plant: sel.all ? 'all' : sel.plant.plant_id };
   const keep: Record<string, string> = projected ? { view: 'projected' } : { bill: bm.bill };
   const realised = savings?.kind === 'realised' ? savings : null;
-  const billMonths = monthChoices(`${current}-01`, 36, realised?.firstAccount && realised.firstAccount < bm.bill ? `${realised.firstAccount}-01` : `${bm.bill}-01`);
+  const firstAccount = sel.all ? view.firstAccount : realised?.firstAccount ?? null;
+  const billMonths = monthChoices(`${current}-01`, 36, firstAccount && firstAccount < bm.bill ? `${firstAccount}-01` : `${bm.bill}-01`);
   const billOptions = (billMonths.includes(bm.bill) ? billMonths : [...billMonths, bm.bill])
     .map((m) => ({ month: m, label: `${monthLabel(m)} bill`, href: href(PAGE, { ...base, bill: m }) }));
   const filesHref = href('/reports/bills', base);
@@ -134,7 +160,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
   const widgets = canSavings ? visibleSavings(loaded.spec, user.permissions) : [];
 
   const controls = <>
-    {canSavings ? (
+    {canSavings && !sel.all ? (
       <nav className="eg-seg eg-seg--glass ecv-modes" aria-label="Savings">
         <a href={href(PAGE, { ...base, bill: bm.bill })} aria-current={!projected ? 'true' : undefined}>Realised</a>
         <a href={href(PAGE, { ...base, view: 'projected' })} aria-current={projected ? 'true' : undefined}>Projected</a>
@@ -221,6 +247,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
       {loaded.error && user.permissions.has('manage_dashboards') ? <Notice>{loaded.error}</Notice> : null}
       {realised?.fellBack ? <Notice>No UPSLDC energy account for {sel.plant.name} for {tradeMonth} yet. Showing the {bill} bill, the latest one loaded.</Notice> : null}
       <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
+        all={{ href: href(PAGE, { client: sel.client.client_id, plant: 'all', ...keep }), count: sel.plants.length, selected: !!sel.all }}
         clientHref={(c) => href(PAGE, { client: c.client_id, ...keep })}
         plantHref={(p) => href(PAGE, { client: sel.client.client_id, plant: p.plant_id, ...keep })}
         controls={controls} />
@@ -230,7 +257,9 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
           ? `Projected: the ${bill} bill settles IEX power traded in ${tradeMonth}${savings?.kind === 'projected' && savings.data.rows.length ? ` (${formatRange(bm.trade.from, bm.trade.to)})` : ''}.`
           : undefined} />
 
-      {projected ? (
+      {sel.all ? (
+        consolidated ? <ConsolidatedBilling data={consolidated} oa={oa} plantCount={sel.plants.length} bill={bill} tradeMonth={tradeMonth} /> : null
+      ) : projected ? (
         canSavings && savings?.kind === 'projected' ? (
           <section aria-label="Savings" className="ecv-sb-section">
             {savings.data.rows.length || savings.latest ? (

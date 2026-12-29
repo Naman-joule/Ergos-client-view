@@ -38,6 +38,10 @@ test('fixBillTodHours: normalizes misprinted winter hours on UP summer bills onl
     ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
   assert.deepEqual(fixBillTodHours('2026-09', winterRows, true).map((r) => r.hours),
     ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
+  // any printed hours on slots 1–4 of a UP summer bill (blank, or a typo) become the summer windows
+  assert.deepEqual(fixBillTodHours('2026-09', [
+    { tod: 1, hours: null }, { tod: 2, hours: '10 to 19' }, { tod: 3, hours: '17 to 23' }, { tod: 4, hours: '23 to 05' },
+  ], true).map((r) => r.hours), ['05 to 10', '10 to 19', '19 to 03', '03 to 05']);
   // winter month or non-UP plant keeps the hours untouched
   assert.deepEqual(fixBillTodHours('2026-10', winterRows, true).map((r) => r.hours),
     ['05 to 11', '11 to 17', '17 to 23', '23 to 05']);

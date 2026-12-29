@@ -263,7 +263,6 @@ export const upWindowsFor = (consumptionMonth: string): BucketWindowIn[] => {
   return UP_TOD_WINDOWS[isWinterBill(consumptionMonth) ? 'winter' : 'summer'].map((hours, i) => ({ tod: i + 1, hours }));
 };
 
-const UP_WINTER_BLOCKS = UP_TOD_WINDOWS.winter.map((h) => slotBlocks(h).join(','));
 
 /**
  * Some UP DISCOM (PVVNL) summer bills (March–September) misprint winter slot hours ("05 to 11", "11 to 17",
@@ -277,10 +276,8 @@ export function fixBillTodHours<T extends { tod: number; hours: string | null }>
 ): T[] {
   if (!isUp || isWinterBill(consumptionMonth) || rows.length !== 4) return [...rows];
   const sorted = [...rows].sort((a, b) => a.tod - b.tod);
-  const matchesWinter = sorted.every((r, i) =>
-    r.tod === i + 1 && r.hours != null && slotBlocks(r.hours).join(',') === UP_WINTER_BLOCKS[i],
-  );
-  if (!matchesWinter) return [...rows];
+  // slots 1–4 of a UP summer bill are the summer windows whatever hours were printed (winter, blank or otherwise)
+  if (!sorted.every((r, i) => r.tod === i + 1)) return [...rows];
   return sorted.map((r, i) => ({ ...r, hours: UP_TOD_WINDOWS.summer[i]! }));
 }
 

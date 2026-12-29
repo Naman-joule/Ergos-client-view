@@ -9,6 +9,8 @@ export interface PlantRow {
 export interface Scope { clients: ClientRow[]; plants: PlantRow[] }
 export interface Selection {
   client: ClientRow; plant: PlantRow; plants: PlantRow[];
+  /** "All plants" (?plant=all): the client's plants together. `plant` is then just the first of them, for the names. */
+  all?: boolean;
   /** a plant or client was asked for in the URL that this user can't see; the selection fell back */
   denied?: boolean;
 }
@@ -43,6 +45,14 @@ const toId = (v: unknown) => {
 export function resolveSelection(scope: Scope, params: { client?: unknown; plant?: unknown },
   remembered?: { client?: unknown; plant?: unknown }): Selection | null {
   if (!scope.plants.length) return null;
+  if (params.plant === 'all') {
+    // "All plants": the client's plants together. A client asked for that the user can't see falls back, and says so.
+    const cid = toId(params.client ?? remembered?.client);
+    const asked = cid ? scope.clients.find((c) => c.client_id === cid) : undefined;
+    const client = asked ?? scope.clients.find((c) => scope.plants.some((p) => p.client_id === c.client_id));
+    const plants = client ? scope.plants.filter((p) => p.client_id === client.client_id) : [];
+    if (client && plants.length) return { client, plant: plants[0]!, plants, all: true, denied: !!cid && !asked };
+  }
   const asked = toId(params.plant) || toId(params.client);
   const pick = (pr: { client?: unknown; plant?: unknown }) => {
     const pid = toId(pr.plant), cid = toId(pr.client);

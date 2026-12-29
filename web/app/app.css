@@ -5788,6 +5788,10 @@ a.ecv-bill-rows__row:hover {
   color: var(--ink);
   border-left: 1px solid var(--line);
 }
+/* the split line between the reconciliation's groups: consumption | IEX | open access solar */
+.ecv-calc__split {
+  border-left: 1px solid var(--line);
+}
 .ecv-calc__table--wide .ecv-calc__stick {
   position: sticky;
   left: 0;

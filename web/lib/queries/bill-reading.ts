@@ -9,6 +9,7 @@ import { buildEstimatedBillInputs, estimateAheadDays, estimateMeterRange, type E
 import { fixBillTodHours, isWinterBill } from '../oa-buckets';
 import { projectedDemand } from '../oa-timeline';
 import { istToday } from '../time';
+import { WHEELING_LOSS, powerFactor } from '../settled';
 import { billSavings, type BillHeaderIn, type BillSavings, type BillTodIn, type BlockBuyIn, type DayBuyIn } from '../bill-savings';
 
 // The DISCOM bill as read by sync/bill_reader.py (migration 020), and the realised savings worked out from it
@@ -256,8 +257,16 @@ export async function loadDiscomBill(q: Query, plantId: number, month: string | 
   if (pick.basis === 'bill') {
     const read = await loadReadHeaderAndTod(q, plantId, pick.month);
     if (!read) return null;
-    const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
-    const { reading } = read;
+    const state = await plantState(q, plantId);
+    const up = /uttar pradesh/i.test(state ?? '');
+    // A read bill that doesn't print the line loss or power factor takes the plant's usual figure, as the estimate does:
+    // Uttar Pradesh plants run at a 3% line loss; the power factor is the state's for the month (lib/settled.ts)
+    const { reading: printed } = read;
+    const reading = {
+      ...printed,
+      line_loss_pct: printed.line_loss_pct ?? (up ? WHEELING_LOSS * 100 : null),
+      power_factor: printed.power_factor ?? powerFactor(state, addMonths(pick.month, -1)),
+    };
     const tod = reading.kind === 'oa_adjustment' ? fixBillTodHours(pick.month, read.tod, up) : read.tod;
     const empty: DiscomBill = {
       months, basis: 'bill', estimate: null, reading, tod,
