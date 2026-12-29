@@ -68,16 +68,17 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
     view: canSavings ? sp.view : undefined,
     bill: sp.bill ?? (sp.from ? undefined : await rememberedMonth()),
   }, today);
-  // "All plants" (?plant=all) is the consolidated view: realised only, no bill documents
-  const allPlants = sp.plant === 'all';
-  const projected = asked.view === 'projected' && !allPlants;
   const months = resolveBillingMonths(sp.months);
 
   const view = await withUser(user.id, async (q) => {
     const scope = await loadScope(q);
     const sel = resolveSelection(scope, { client: sp.client, plant: sp.plant }, await rememberedScope());
     const lag = await syncLagMinutes(q);
-    if (!sel) return { scope, sel: null, lag, consolidated: null, firstAccount: null } as const;
+    if (!sel) return { scope, sel: null, lag, consolidated: null, firstAccount: null, projected: false } as const;
+    // "All plants" is the consolidated view: realised only, no bill documents. It comes from ?plant=all or, with no
+    // plant in the address, from the scope remembered on another page (the Overview's All plants), as the pickers show.
+    const allPlants = !!sel.all;
+    const projected = asked.view === 'projected' && !allPlants;
     const loaded = await loadSpec(q, sel.client.client_id);
     const plantId = sel.plant.plant_id, plantName = sel.plant.name;
     const dataTo = await lastReading(q, plantId);
@@ -93,7 +94,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
         if (f && (!firstAccount || f < firstAccount)) firstAccount = f;
       }
       return {
-        scope, sel, lag, loaded, dataTo, bm, consolidated, firstAccount, savings: null, discom: null,
+        scope, sel, lag, loaded, dataTo, bm, consolidated, firstAccount, projected, savings: null, discom: null,
         billFiles: { month: null, files: [] } as Awaited<ReturnType<typeof loadBillFiles>>,
         billPages: [] as Awaited<ReturnType<typeof loadBillPages>>,
       };
@@ -134,7 +135,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
       billFiles = await loadBillFiles(q, plantId, discom?.reading.consumption_month ?? bm.bill);
       billPages = await loadBillPages(q, billFiles.files.map((f) => f.id));
     }
-    return { scope, sel, lag, loaded, dataTo, bm, savings, discom, billFiles, billPages, consolidated: null, firstAccount: null };
+    return { scope, sel, lag, loaded, dataTo, bm, savings, discom, billFiles, billPages, consolidated: null, firstAccount: null, projected };
   });
 
   if (!view.sel) {
@@ -144,7 +145,7 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
       </Shell>
     );
   }
-  const { sel, loaded, bm, savings, discom, billFiles, billPages } = view;
+  const { sel, loaded, bm, savings, discom, billFiles, billPages, projected } = view;
   const consolidated = sel.all && view.consolidated ? consolidate(view.consolidated, billSavings) : null;
   const oa = sel.all && view.consolidated ? consolidatedOa(view.consolidated.flatMap((p) => (p.discom ? [p.discom] : []))) : null;
   const bill = monthLabel(bm.bill);
