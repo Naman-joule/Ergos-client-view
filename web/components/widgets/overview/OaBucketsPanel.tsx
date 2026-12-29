@@ -9,11 +9,13 @@ import { addMonths, monthLabel } from '@/lib/bill-month';
 import { monthEnd } from '@/lib/month-period';
 import { dayPoints } from '@/lib/oa-timeline';
 import { oaSeriesStep, type OaSeries } from '@/lib/oa-series';
+import { unusedOaAlert } from '@/lib/oa-alert';
 import type { OaCostsIn, OaSources } from '@/lib/oa-buckets';
 import type { OaBucketsData } from '@/lib/queries/settlement';
 import { OaBuckets } from './OaBuckets';
 import { OaBankingStrip } from './OaBankingStrip';
 import { OaDaySlider, dayLabel, dayPointsOf } from './OaDaySlider';
+import { UnusedOaNotice } from './UnusedOaNotice';
 
 const dayMon = (d: string) => {
   const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -114,6 +116,8 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
       ? oaSeriesStep(series, query)
       : (query === `day=${anchorDay}` ? seed : null);
   const loading = !series && !error;
+  // the month-end warning: the running month's end as projected now, whichever day the slider shows
+  const alert = isCurrent && series ? unusedOaAlert(oaSeriesStep(series, `day=${endOfMonth}`), today, endOfMonth) : null;
   const oa = addMonths(isMonth ? next : current, -1);
   const title = isStart
     ? `Start of ${monthLabel(current)}: ${monthLabel(oa)} OA stored, before consumption`
@@ -145,6 +149,7 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
     <section id="oa-buckets" className="ecv-pd-anchor">
       <Card title={title} sub={sub}
         actions={<Link className="eg-btn eg-btn--sm" href={settlementHref}>ToD settlement<Icon name="arrow-right" size={14} /></Link>}>
+        {alert ? <UnusedOaNotice alert={alert} nextMonth={monthLabel(next)} /> : null}
         <div className="ecv-ov-bk-wrap">
           {shown && shown.buckets.length
             ? <OaBuckets buckets={shown.buckets} total={shown.total} partial={shown.days.partial} source={shown.source} scale={monthScale} sources={sources} costs={costs}

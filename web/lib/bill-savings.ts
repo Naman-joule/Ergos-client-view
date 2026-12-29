@@ -176,7 +176,7 @@ export function billCharges(energyRs: number, h: BillHeaderIn): BillCharges {
 }
 
 /** The bill as printed (its own FPPA, ED and rebate amounts; arrears and late payment left out). */
-function printedCharges(h: BillHeaderIn): BillCharges {
+export function printedCharges(h: BillHeaderIn): BillCharges {
   const c = billCharges(n(h.energy_rs), h);
   const fppaRs = h.fppa_rs ?? c.fppaRs, edRs = h.ed_rs ?? c.edRs, rebateRs = h.rebate_rs != null ? Math.abs(h.rebate_rs) : c.rebateRs;
   const totalRs = c.energyRs + c.fixedRs + c.minimumRs + c.excessDemandRs + c.lowPfRs + fppaRs + edRs;

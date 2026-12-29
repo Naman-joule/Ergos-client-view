@@ -13,6 +13,7 @@ import { monthLabel } from './bill-month';
 import type { DiscomBill } from './queries/bill-reading';
 import { SOLAR_CHARGE_SHARE, SOLAR_GEN_RATE, SOLAR_STU_RATE, SOLAR_WHEELING_RATE, edRate, type BillHeaderIn } from './bill-savings';
 import { CSS_RATE } from './settled';
+import { fyLabel, fyRange, type AnnualSummary } from './annual';
 
 // Excel exports. Today's export and History's download are the same workbook (a one-day range for Today),
 // built from loadHistory(..., { detail: true }), so the file always matches what the pages show.
@@ -94,7 +95,7 @@ export async function historyWorkbook(data: HistoryData, meta: ExportMeta): Prom
 // profile behind the Average day chart.
 
 const SLOT_NAME: Record<string, string> = { 'off-peak': 'Off-peak', normal: 'Normal', peak: 'Peak', other: 'No ToD window' };
-const WINDOWS_FROM: Record<SettlementData['windowsFrom'], string> = { bill: 'the DISCOM bill for the month', 'plant-bill': 'the plant’s latest DISCOM bill of the season',
+const WINDOWS_FROM: Record<SettlementData['windowsFrom'], string> = { tariff: 'the DISCOM tariff ToD on file', bill: 'the DISCOM bill for the month', 'plant-bill': 'the plant’s latest DISCOM bill of the season',
   upsldc: 'UPSLDC’s time periods for the month', season: 'the DISCOM’s windows for the season', oa: 'the OA month’s UPSLDC periods' };
 
 export async function settlementWorkbook(x: SettlementData, history: ExcessBill[], meta: { plant: string; client: string; generatedAt: string }): Promise<Buffer> {
@@ -519,4 +520,45 @@ export async function plantLoadWorkbook(x: {
       columns: [12, 17, 23, 18, 20, 17, 14, 12, 13, 17, 14, 12, 21, 21, 22].map((width) => ({ width })) },
     { sheet: 'Capacity & Peak Analysis', data: capacity, columns: [12, 17, 23, 23, 22, 37, 28].map((width) => ({ width })) },
   ], { fontFamily: FONT, fontSize: 10 }).toBuffer();
+}
+
+// ---------------------------------------------------------------------------- annual summary
+
+/**
+ * Reports › Annual summary: one row per consumption month of the financial year, with the year's totals.
+ * The same figures as the page (lib/annual.ts).
+ */
+export async function annualWorkbook(s: AnnualSummary, meta: { plant: string; client: string; generatedAt: string; savings: boolean }): Promise<Buffer> {
+  const title: Row = [t(`${meta.plant} (${meta.client}) · annual electricity summary · ${fyLabel(s.fy)} (${fyRange(s.fy)}) · generated ${meta.generatedAt} IST`)];
+  const note: Row = [t(`Each read bill sits in the month its power was consumed; totals cover the ${s.bills.length} read bills only. DISCOM bill = energy + fixed + minimum + excess demand + low PF + FPPA + ED as printed; arrears and late payment left out.${meta.savings ? ' All-grid cost: the same consumption at the DISCOM’s ToD rates with its fixed charges, FPPA and duty. Saved = all-grid − DISCOM bill − IEX − solar, before the due-date rebate.' : ''}`)];
+  const pct = (v: number | null | undefined) => n(v, '0.0%');
+  const head: Row = [H('Month'), H('Bill'), H('Consumption kVAh'), H('From grid kVAh'), H('FPPA %'), H('Energy ₹'), H('Fixed ₹'), H('Minimum ₹'),
+    H('Excess demand + low PF ₹'), H('FPPA ₹'), H('ED ₹'), H('DISCOM bill ₹'), H('Rebate ₹'), H('IEX kWh'), H('IEX ₹'), H('Solar kWh'), H('Solar ₹'),
+    ...(meta.savings ? [H('All-grid cost ₹'), H('Saved ₹'), H('Saved %')] : [])];
+  const monthly: SheetData = [title, note, [], head];
+  for (const m of s.months) {
+    const b = m.bill;
+    if (!b) {
+      monthly.push([t(monthLabel(m.month)), t(m.state === 'missing' ? 'No bill' : m.state === 'due' ? `Bill due ${monthLabel(m.dueIn)}` : 'Not yet')]);
+      continue;
+    }
+    if (b.incomplete) {
+      monthly.push([t(monthLabel(b.month)), t('Energy charge not read: left out of the totals')]);
+      continue;
+    }
+    const c = b.charges;
+    const status = [b.kind === 'other' ? 'Not an OA adjustment bill' : null, b.status === 'needs_review' ? 'Needs review' : null,
+      b.noUpsldc ? 'No UPSLDC account: IEX and solar not priced' : null].filter(Boolean).join('; ') || 'Read';
+    monthly.push([t(monthLabel(b.month)), t(status), kwh(b.consumptionKvah), kwh(b.gridKvah), n(b.fppaPct, '0.00'), rs(c.energyRs), rs(c.fixedRs), rs(c.minimumRs),
+      rs(c.excessDemandRs + c.lowPfRs), rs(c.fppaRs), rs(c.edRs), rs(c.totalRs), rs(c.rebateRs), kwh(b.iex?.kwh), rs(b.iex?.rs), kwh(b.solar?.kwh), rs(b.solar?.rs),
+      ...(meta.savings ? [rs(b.allGridRs), rs(b.savingsRs), pct(b.savingsRs != null && b.allGridRs ? b.savingsRs / b.allGridRs : null)] : [])]);
+  }
+  const c = s.charges, sv = s.savings;
+  const bold = (v: string) => ({ value: v, type: String, fontWeight: 'bold' as const });
+  monthly.push([], [bold('Total'), t(`${s.bills.length} bills`), kwh(s.consumptionKvah), kwh(s.gridKvah), null, rs(c.energyRs), rs(c.fixedRs), rs(c.minimumRs),
+    rs(c.excessDemandRs + c.lowPfRs), rs(c.fppaRs), rs(c.edRs), rs(c.totalRs), rs(c.rebateRs), kwh(s.iex.kwh), rs(s.iex.rs), kwh(s.solar.kwh), rs(s.solar.rs),
+    ...(meta.savings ? [rs(sv?.allGridRs), rs(sv?.savingsRs), pct(sv?.pct)] : [])]);
+  return writeXlsxFile([
+    { sheet: 'Monthly', data: monthly, stickyRowsCount: 4, columns: [{ width: 16 }, { width: 24 }, ...Array.from({ length: 19 }, () => ({ width: 15 }))] },
+  ], { fontFamily: 'Calibri', fontSize: 11 }).toBuffer();
 }

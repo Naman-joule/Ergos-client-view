@@ -7,6 +7,7 @@ import type { BlockLine } from './block-rows';
 import type { DayStatus, PlantDay, PlantRef } from './queries/plant-days';
 import { MAX_BLOCK_DAYS, type SolarSource, type TodRow } from './queries/plant-tod';
 import { blockStart } from './time';
+import { shortNames } from './plant-names';
 import { withLongSheet, type XRow } from './xlsx-stream';
 
 // The Consumption and settlement download: one Excel workbook, three sheets, every picked plant on each.
@@ -46,7 +47,7 @@ const STATUS: Record<DayStatus, { text: string; color: string }> = {
   settled: { text: 'Settled', color: C.solar }, provisional: { text: 'Provisional', color: C.excess }, 'no-account': { text: 'No UPSLDC account', color: C.muted },
 };
 const WINDOWS_FROM: Record<NonNullable<TodRow['windowsFrom']>, string> = {
-  bill: 'the DISCOM bill for the month', 'plant-bill': 'the plant’s latest DISCOM bill of the season', upsldc: 'UPSLDC’s periods for the month',
+  tariff: 'the DISCOM tariff ToD on file', bill: 'the DISCOM bill for the month', 'plant-bill': 'the plant’s latest DISCOM bill of the season', upsldc: 'UPSLDC’s periods for the month',
   season: 'the DISCOM’s windows for the season', oa: 'UPSLDC’s periods for the OA month',
 };
 const FONT = { fontFamily: 'Calibri', fontSize: 11 };
@@ -132,12 +133,6 @@ export async function plantWorkbook({ plants, bills, range, tod, days, blocks, s
   const sheets = [b.sheet, todSheet(ctx, tod, bills), daySheet(ctx, days, range)];
   // the 15-minute rows are written as they're generated (lib/xlsx-stream.ts): a long range would not fit in memory
   return b.rows ? withLongSheet(sheets as unknown as { data: XRow[] }[], 0, b.rows as () => Iterable<XRow>, (s) => write(s as unknown as Sheet[])) : write(sheets);
-}
-/** Plant names without the first word they all share, as in "HALDIRAM A11", "Haldiram 155" → "A11", "155". */
-export function shortNames(names: string[]): string[] {
-  const words = names.map((n) => n.trim().split(/\s+/));
-  const first = words[0]?.[0]?.toLowerCase();
-  return words.every((w) => w.length > 1 && w[0]!.toLowerCase() === first) ? words.map((w) => w.slice(1).join(' ')) : names;
 }
 /** Solar sources grouped by owner (SOLAR_OWNER), in the order given; a source with no owner on file is a group of its own. */
 function ownerGroups(sources: SolarSource[]): SolarSource[][] {

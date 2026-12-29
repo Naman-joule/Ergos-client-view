@@ -142,12 +142,12 @@ export function billInKwh(d: OaBucketsData, pf: number): OaBucketsData {
   };
 }
 
+/** The month's OA has solar (B) in it, or solar banked in: only then is there banking to show. */
+const hasSolar = (m: OaSeriesMonth) => m.rows.some((r) => (r.intra_state_share_mwh ?? 0) > 0) || !!m.bank?.parcels.length;
 const monthEndOf = (ym: string) => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 };
-/** The month's OA has solar (B) in it, or solar banked in: only then is there banking to show. */
-const hasSolar = (m: OaSeriesMonth) => m.rows.some((r) => (r.intra_state_share_mwh ?? 0) > 0) || !!m.bank?.parcels.length;
 
 function build(m: OaSeriesMonth, demandByBlock: number[], extra: Pick<OaBucketsData, 'days' | 'projected'> & { day?: string },
   /** the metered days up to the step, and the days it covers so far (today at most): a short meter banks nothing */

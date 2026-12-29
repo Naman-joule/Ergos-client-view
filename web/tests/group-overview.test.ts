@@ -70,6 +70,21 @@ test('plants with different windows are kept apart, and flagged', () => {
   assert.ok(g.buckets.some((w) => w.label === '05:00–10:00'));
   // in the day's order from 05:00, and numbered after sorting
   assert.deepEqual(g.buckets.map((w) => w.tod), g.buckets.map((_, i) => i + 1));
+  // and added up apart: one set per window set, 4 windows each, the plants' places kept; the sets add up to the group
+  assert.equal(g.sets.length, 2);
+  assert.deepEqual(g.sets.map((s) => s.buckets.filter((b) => b.tod !== 0).length), [4, 4]);
+  assert.deepEqual(g.sets.map((s) => s.plants).flat().sort(), [0, 1]);
+  const c = g.sets.find((s) => s.plants[0] === 1)!;
+  assert.deepEqual(c.buckets.filter((b) => b.tod !== 0).map((b) => b.label), ['05:00–10:00', '10:00–19:00', '19:00–03:00', '03:00–05:00']);
+  for (const k of ['deliveredKwh', 'demandKwh', 'usedKwh', 'gridKwh'] as const) near(g.sets[0]!.total[k] + g.sets[1]!.total[k], g.total[k], k);
+});
+
+test('plants on the same windows make one set, equal to the group', () => {
+  const g = groupStep([A, null, B], KEY)!;
+  assert.equal(g.sets.length, 1);
+  assert.deepEqual(g.sets[0]!.plants, [0, 2]);
+  assert.deepEqual(g.sets[0]!.buckets.map((b) => b.label), g.buckets.map((b) => b.label));
+  near(g.sets[0]!.total.gridKwh, g.total.gridKwh);
 });
 
 test('a plant without OA figures counts in consumption, all from the grid, and stays out of the buckets', () => {

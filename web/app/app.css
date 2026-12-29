@@ -4418,18 +4418,20 @@ a.ecv-bill-rows__row:hover {
 .ecv-ov-bk__l--solar-used { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-solar) 34%, transparent) 0 2px, transparent 2px 7px); }
 .eg-swatch.ecv-ov-bk__l--iex-used { box-shadow: inset 0 0 0 1px var(--c-iex); }
 .eg-swatch.ecv-ov-bk__l--solar-used { box-shadow: inset 0 0 0 1px var(--c-solar); }
-/* banked solar: last month's surplus, a pale solar tone outlined in solar */
+/* banked solar: last month's surplus, red (a pale red outlined in red): banked power is at risk of lapsing */
 .ecv-ov-sw--bank,
-.ecv-ov-bk__l--bank { background: color-mix(in srgb, var(--c-solar) 45%, var(--bk-bg, var(--surface, #fff))); box-shadow: inset 0 0 0 1px var(--c-solar); }
-.ecv-ov-bk__l--bank-used { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--c-solar) 34%, transparent) 0 2px, transparent 2px 7px); }
-.ecv-ov-bk__pipe--bank i { background-image: linear-gradient(180deg, color-mix(in srgb, var(--c-solar) 55%, var(--bk-bg)) 0 8px, var(--c-solar) 8px 10px, color-mix(in srgb, var(--c-solar) 30%, var(--bk-bg)) 10px 14px); }
+.ecv-ov-bk__l--bank { background: color-mix(in srgb, var(--negative) 35%, var(--bk-bg, var(--surface, #fff))); box-shadow: inset 0 0 0 1px var(--negative); }
+.ecv-ov-bk__l--bank-used { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--negative) 34%, transparent) 0 2px, transparent 2px 7px); }
+.ecv-ov-bk__pipe--bank i { background-image: linear-gradient(180deg, color-mix(in srgb, var(--negative) 45%, var(--bk-bg)) 0 8px, var(--negative) 8px 10px, color-mix(in srgb, var(--negative) 25%, var(--bk-bg)) 10px 14px); }
 /* OA over the window's OA-month consumption: the bill's extra purchased, not adjusted, lapses */
 .ecv-ov-bk__l--over { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--ink-muted) 40%, transparent) 0 2px, transparent 2px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 55%, transparent); }
 .ecv-ov-bk__cap-bank { border-top: 1px dashed var(--line, currentColor); margin-top: 4px; padding-top: 4px; color: var(--ink-muted); }
+/* the window's solar left, to bank into next month: red */
+.ecv-ov-bk__cap-bank--out, .ecv-ov-bk__cap-bank--out dd { color: var(--negative); font-weight: 600; }
 /* the banking line under the buckets: banked in, used, lapsed, and banked out */
-.ecv-ov-bank { margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; color: var(--ink-muted); }
-.ecv-ov-bank b { color: var(--ink); font-weight: 600; }
-.ecv-ov-bank__k { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
+.ecv-ov-bank { margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; color: var(--negative); }
+.ecv-ov-bank b { color: var(--negative); font-weight: 600; }
+.ecv-ov-bank__k { display: inline-flex; align-items: center; gap: 6px; color: var(--negative); font-weight: 600; }
 .ecv-ov-bk__chip {
   position: absolute;
   left: 50%;
@@ -4536,12 +4538,19 @@ a.ecv-bill-rows__row:hover {
   margin: var(--space-2) 0 0;
   display: grid;
   gap: 2px;
-  width: min(100%, 220px);
+  width: min(100%, 264px);
   font-size: 12px;
 }
 /* a fixed right-hand column for the rate, so the MWh values and the rates each line up down the window */
-.ecv-ov-bk__cap dl div { display: grid; grid-template-columns: 1fr auto 84px; align-items: baseline; gap: 8px; }
+.ecv-ov-bk__cap dl div { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; align-items: baseline; gap: 8px; }
 .ecv-ov-bk__cap dl div > dd:first-of-type { text-align: right; }
+/* each window is its own container: too narrow for label, MWh and rate side by side, the rate goes under the MWh */
+.ecv-ov-bk__cap { container: oacap / inline-size; }
+@container oacap (max-width: 249px) {
+  .ecv-ov-bk__cap dl { width: 100%; }
+  .ecv-ov-bk__cap dl div { grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; row-gap: 0; }
+  .ecv-ov-bk__cap dl div > .ecv-ov-bk__price { grid-column: 2; font-size: 11px; }
+}
 .ecv-ov-bk__cap dt { color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px; }
 .ecv-ov-bk__cap dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* the window's average price per unit, beside the energy it prices (IEX, solar, grid) */
@@ -6029,10 +6038,8 @@ a.ecv-bill-rows__row:hover {
 .ecv-sb-stack { display: grid; gap: var(--space-4); min-width: 0; }
 .ecv-sb-note { margin: 0; font: 400 13px/18px var(--font-sans); color: var(--ink-muted); }
 
-/* The group Overview's by-plant table: each plant's mix as one thin bar (IEX, solar, grid), with a gap between parts */
-.ecv-group-table { min-width: 860px; }
-.ecv-group-mix { display: flex; gap: 2px; height: 10px; min-width: 120px; }
-.ecv-group-mix i { display: block; border-radius: 3px; }
+/* The group Overview's notes under the buckets: plants read from their bill, plants without OA figures */
+.ecv-group-notes { margin-top: var(--space-2, 8px); }
 .ecv-group-note { margin: var(--space-3, 12px) 0 0; font-size: 12px; }
 
 /* The IEX and solar cost tables (Savings & bill, How the savings add up): particulars, units, total value, rate */
@@ -6044,3 +6051,194 @@ a.ecv-bill-rows__row:hover {
 .ecv-sv-meta { margin: 8px 0 0; font-size: 12px; color: var(--ink-muted); }
 .ecv-sv-cost .ecv-table { table-layout: fixed; }
 .ecv-sv-cost .ecv-table th:nth-child(n+2), .ecv-sv-cost .ecv-table td:nth-child(n+2) { width: 18%; }
+
+/* ---------------------------------------------------------------- Reports › Annual summary */
+.ecv-an-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.ecv-an-status__note {
+  flex: 1 1 360px;
+}
+.ecv-an-tiles {
+  display: grid;
+  /* two tiles and the savings folder (two tiles without savings), side by side while they fit */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-4);
+  align-items: stretch;
+}
+.ecv-an-tiles .eg-stat__value {
+  white-space: nowrap;
+}
+.ecv-an-saved {
+  display: grid;
+  min-width: 0;
+}
+.ecv-an-saved .eg-folder {
+  height: 100%;
+}
+.ecv-an-saved .eg-folder__front {
+  padding: 18px 20px;
+}
+.ecv-an-saved__value {
+  font: 300 32px/38px var(--font-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  margin-top: var(--space-2);
+}
+.ecv-an-saved__note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.ecv-an-chart {
+  overflow-x: auto;
+}
+.ecv-an-chart svg {
+  display: block;
+  width: 100%;
+  min-width: 680px;
+  height: auto;
+  font-family: var(--font-sans);
+}
+.ecv-an-chart__grid { stroke: var(--line); stroke-width: 1; }
+.ecv-an-chart__tick { font-size: 11px; fill: var(--ink-muted); }
+.ecv-an-chart__month-label { font-size: 12px; font-weight: 600; fill: var(--ink); }
+.ecv-an-chart__pending { fill: var(--surface-2); stroke: var(--line-strong); stroke-dasharray: 4 4; }
+.ecv-an-chart__gap { fill: var(--accent-soft); stroke: none; }
+.ecv-an-chart__line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.ecv-an-chart__line--grid { stroke: var(--series-grid); }
+.ecv-an-chart__line--paid { stroke: var(--ink); }
+.ecv-an-chart__drop { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; }
+.ecv-an-chart__dot { stroke: var(--surface); stroke-width: 2; }
+.ecv-an-chart__dot--grid { fill: var(--series-grid); }
+.ecv-an-chart__dot--paid { fill: var(--ink); }
+.ecv-an-chart__saved {
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--accent-soft);
+  stroke-width: 3px;
+}
+.ecv-an-chart__month:hover .ecv-an-chart__dot { r: 6; }
+.ecv-an-swatch-gap {
+  --sw: var(--accent-soft);
+  outline: 1px solid var(--accent);
+}
+.ecv-an-months {
+  min-width: 1080px;
+}
+.ecv-an-months th,
+.ecv-an-months td {
+  padding: 8px 12px;
+}
+.ecv-an-months thead th small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+.ecv-an-months__none td { color: var(--ink-muted); }
+.ecv-an-months__saved { font-weight: 600; }
+.ecv-an-months__saved small { font-weight: 400; }
+.ecv-an-foot {
+  margin: var(--space-3) 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+.ecv-an-print-title { display: none; }
+
+/* A4 landscape: the report only, without the app's frame */
+@page annual {
+  size: A4 landscape;
+  margin: 10mm;
+}
+@media print {
+  .ecv-screen[data-page='annual'] .ecv-side,
+  .ecv-screen[data-page='annual'] .ecv-topbar,
+  .ecv-screen[data-page='annual'] .ecv-slot,
+  .ecv-screen[data-page='annual'] .ecv-scope,
+  .ecv-screen[data-page='annual'] .ecv-stick,
+  .ecv-screen[data-page='annual'] .ecv-notice {
+    display: none !important;
+  }
+  .ecv-screen[data-page='annual'] {
+    display: block;
+  }
+  .ecv-screen[data-page='annual'] .eg-main {
+    padding: 0;
+    margin: 0;
+  }
+  .ecv-annual {
+    page: annual;
+    gap: 10px;
+    font-size: 11px;
+  }
+  .ecv-an-print-title {
+    display: block;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .ecv-annual .eg-glass,
+  .ecv-annual .eg-stat {
+    box-shadow: none;
+    backdrop-filter: none;
+    break-inside: avoid;
+  }
+  .ecv-an-chart svg,
+  .ecv-an-months {
+    min-width: 0;
+  }
+  .ecv-an-months th,
+  .ecv-an-months td {
+    padding: 4px 6px;
+  }
+  .ecv-annual .ecv-table-wrap {
+    overflow: visible;
+  }
+}
+
+/* Overview › OA buckets: the month-end warning (OA a window will still hold when the month closes) */
+#oa-buckets .ecv-notice { margin-bottom: var(--space-4); }
+#oa-buckets .ecv-notice p { margin: 0 0 var(--space-2); }
+.ecv-ov-alert { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-1); }
+/* the solar to be banked at a loss: red, so it reads as power at risk */
+.ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
+
+/* Group Overview: one bucket chart per ToD window set, when plants are on different windows */
+.ecv-group-set + .ecv-group-set { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+.ecv-group-set__head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 12px; }
+.ecv-group-set__head b { font-weight: 600; }
+.ecv-group-set__head span { color: var(--ink-muted); font-size: 13px; }
+
+/* Group Overview: the plants under a window's lapsed and solar left figures */
+.ecv-ov-bk__cap dl div.ecv-ov-bk__plant { padding-left: 10px; font-size: 12px; color: var(--ink-muted); }
+.ecv-ov-bk__cap dl div.ecv-ov-bk__plant dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Savings and bill, All plants: folder and tiles, savings by plant ---------- */
+.ecv-all-hero { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: stretch; }
+.ecv-all-hero > .eg-folder { flex: 1.45 1 520px; min-width: 0; }
+.ecv-all-tiles { flex: 1 1 400px; min-width: 0; container-type: inline-size; }
+/* four across when the tiles have a row to themselves, two by two beside the folder, one on a phone */
+.ecv-all-tiles__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); height: 100%; }
+@container (min-width: 820px) { .ecv-all-tiles__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (max-width: 420px) { .ecv-all-tiles__grid { grid-template-columns: minmax(0, 1fr); } }
+.ecv-all-tiles .eg-stat__value { font-size: 28px; line-height: 32px; }
+.ecv-all-big { font-size: clamp(44px, 9vw, 64px); line-height: 1; }
+.ecv-all-sheet__gap { margin-top: 10px; }
+.ecv-all-plants th[scope="row"], .ecv-all-plants tfoot th { text-align: left; font-weight: 600; white-space: nowrap; }
+.ecv-all-plants td, .ecv-all-plants th { white-space: nowrap; }
+.ecv-all-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ecv-all-dot--solar { background: var(--series-iex); }
+.ecv-all-dot--iex { background: var(--series-gov); }
+.ecv-all-bar { display: flex; align-items: center; gap: 10px; min-width: 200px; }
+.ecv-all-bar__value { width: 84px; font-variant-numeric: tabular-nums; }
+.ecv-all-bar__rail { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.ecv-all-bar__rail > span { display: block; height: 100%; width: var(--w, 0%); border-radius: 3px; background: var(--accent); }
+.ecv-all-total { color: var(--accent); font-weight: 600; }

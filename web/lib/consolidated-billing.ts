@@ -51,8 +51,26 @@ export interface TodTotal {
   plants: number;
 }
 
+/** One plant's own figures for the month, for the "Savings by plant" table. null: the plant has no such figure. */
+export interface PlantFigures {
+  plantId: number;
+  plantName: string;
+  /** ₹, realised (null: no UPSLDC account, inputs or tariff for the month) */
+  savingsRs: number | null;
+  finalGridCostRs: number | null;
+  solarCostRs: number | null;
+  iexTotalRs: number | null;
+  /** kVAh, from the plant's bill ToD rows (null: no bill or estimate) */
+  consumptionKvah: number | null;
+  billableKvah: number | null;
+  /** ₹, the bill's net payable */
+  netPayableRs: number | null;
+}
+
 export interface Consolidated {
   plantCount: number;
+  /** each plant's figures, most savings first; plants with no savings last, in the order given */
+  plants: PlantFigures[];
   savings: ConsolidatedSavings;
   bill: ConsolidatedBill;
   tod: TodTotal[];
@@ -88,11 +106,16 @@ export function slotKeys(rows: readonly { tod: number; hours: string | null }[])
 
 export function consolidate(plants: PlantMonth[], savingsOf: SavingsOf): Consolidated {
   // ---- savings: a plant is in when it has an account, its inputs, and a priced result
+  const fig = new Map<number, PlantFigures>(plants.map((p) => [p.plantId, {
+    plantId: p.plantId, plantName: p.plantName, savingsRs: null, finalGridCostRs: null, solarCostRs: null, iexTotalRs: null,
+    consumptionKvah: null, billableKvah: null, netPayableRs: null,
+  }]));
   const sv = { included: [] as string[], missing: [] as string[], finalGridCostRs: 0, finalPriced: true, solarCostRs: 0, iexTotalRs: 0, savingsRs: 0, solarKwh: 0, iexSettledKwh: 0 };
   for (const p of plants) {
     const r = p.account.length && p.inputs ? savingsOf(p.account, p.inputs) : null;
     if (!r || r.savingsRs == null) { sv.missing.push(p.plantName); continue; }
     sv.included.push(p.plantName);
+    Object.assign(fig.get(p.plantId)!, { savingsRs: r.savingsRs, finalGridCostRs: r.finalGridCostRs, solarCostRs: r.solarCostRs, iexTotalRs: r.iexTotalRs });
     sv.savingsRs += r.savingsRs;
     if (r.finalGridCostRs == null) sv.finalPriced = false; else sv.finalGridCostRs += r.finalGridCostRs;
     sv.solarCostRs += r.solarCostRs;
@@ -109,6 +132,7 @@ export function consolidate(plants: PlantMonth[], savingsOf: SavingsOf): Consoli
     const net = p.discom?.reading.net_payable_rs;
     if (typeof net !== 'number') { bill.missing.push(p.plantName); continue; }
     bill.included.push(p.plantName);
+    fig.get(p.plantId)!.netPayableRs = net;
     netPayable += net;
   }
   if (bill.included.length) bill.netPayableRs = netPayable;
@@ -119,6 +143,10 @@ export function consolidate(plants: PlantMonth[], savingsOf: SavingsOf): Consoli
   for (const p of plants) {
     const rows = sortTod((p.discom?.tod ?? []) as BillTodIn[]);
     const keys = slotKeys(rows);
+    if (rows.length) Object.assign(fig.get(p.plantId)!, {
+      consumptionKvah: rows.reduce((a, t) => a + num(t.consumption_kvah), 0),
+      billableKvah: rows.reduce((a, t) => a + num(t.billable_kvah), 0),
+    });
     rows.forEach((t, i) => {
       const slot = bySlot.get(keys[i]!) ?? { tod: t.tod, hours: new Set<string>(), consumptionKvah: 0, billableKvah: 0, amountRs: 0, plants: 0 };
       slot.tod = Math.min(slot.tod, t.tod);
@@ -136,8 +164,15 @@ export function consolidate(plants: PlantMonth[], savingsOf: SavingsOf): Consoli
     return { tod: s.tod, hours: s.hours.size === 1 ? [...s.hours][0]! : null, consumptionKvah: s.consumptionKvah, billableKvah: s.billableKvah, amountRs: s.amountRs, plants: s.plants };
   });
 
+  const order = [...fig.values()];
+  const byPlant = order.map((f, i) => ({ f, i }))
+    .sort((a, b) => (a.f.savingsRs == null ? 1 : 0) - (b.f.savingsRs == null ? 1 : 0)
+      || (b.f.savingsRs ?? 0) - (a.f.savingsRs ?? 0) || a.i - b.i)
+    .map((x) => x.f);
+
   return {
     plantCount: plants.length,
+    plants: byPlant,
     savings: {
       included: sv.included, missing: sv.missing,
       finalGridCostRs: hasSavings && sv.finalPriced ? sv.finalGridCostRs : null,

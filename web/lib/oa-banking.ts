@@ -97,9 +97,25 @@ const daysOf = (ym: string) => {
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 };
 
+type CapBill = { tod: { hours: string | null; consumption_kvah: number | null }[]; pf: number | null };
+
+/**
+ * The bill the cap is read from (oaMonthCap). First the next month's bill (the consumption month's): its "previous
+ * month" column (prev_kvah) is the OA month's use per window as the DISCOM restates it and caps against, which can
+ * differ from what the OA month's own bill printed (C1's October 2026 bill: 23 MVAh in 11–17; November's: 531). Taken
+ * when every window has it, at the OA month's PF (else the next bill's). Else the OA month's own bill.
+ */
+export function capBillOf(next: { tod: { hours: string | null; prev_kvah?: number | null }[]; pf: number | null } | null,
+  own: CapBill | null): CapBill | null {
+  if (next && next.tod.length && next.tod.every((t) => typeof t.prev_kvah === 'number')) {
+    return { tod: next.tod.map((t) => ({ hours: t.hours, consumption_kvah: t.prev_kvah as number })), pf: own?.pf ?? next.pf };
+  }
+  return own;
+}
+
 /**
  * The cap on each window's OA: the window's consumption in the OA month (tod → kWh), as the DISCOM takes it. From the
- * OA month's read bill when its windows are the same (kVAh × its PF), else its meter when that covers the month (the
+ * consumption month's bill restating it (capBillOf), else the OA month's read bill when its windows are the same (kVAh × its PF), else its meter when that covers the month (the
  * running month projected to its end at its daily average). Undefined when neither is known (a short or faulty meter,
  * no bill): then no cap.
  */

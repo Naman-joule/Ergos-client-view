@@ -155,11 +155,14 @@ test('the settlement page and the buckets agree: windowSettlement nets in the sa
   close(sum('gridKwh'), s.total.gridKwh, 1e-3); close(sum('excessIexKwh'), s.total.excessIexKwh, 1e-3); close(sum('excessSolarKwh'), s.total.excessSolarKwh, 1e-3);
 });
 
-test('A65’s November 2026 bill: the cap, the surplus moved to 11–17, and nothing left to bank', async () => {
+test('A65’s November 2026 bill: the cap, the solar the bill printed as credited to 11–17, and nothing left to bank', async () => {
   const { billBuckets } = await import('../lib/oa-buckets.ts');
-  const t = (tod: number, hours: string, prev: number, consumption: number, slab: number) => ({ tod, hours, prev_kvah: prev, consumption_kvah: consumption,
-    oa_periphery_kwh: null, available_kvah: null, extra_prev_kvah: null, adjusted_kvah: null, billable_kvah: null, slab_pct: slab, rate: null, amount_rs: null });
-  const tod = [t(1, '05 to 11', 230800, 187400, 0), t(2, '11 to 17', 664800, 543900, 0), t(3, '17 to 23', 302600, 237600, 15), t(4, '23 to 05', 241300, 182600, -15)];
+  const t = (tod: number, hours: string, prev: number, consumption: number, slab: number, adjusted: number | null) => ({ tod, hours, prev_kvah: prev,
+    consumption_kvah: consumption, oa_periphery_kwh: null, available_kvah: null, extra_prev_kvah: null, adjusted_kvah: adjusted, billable_kvah: null,
+    slab_pct: slab, rate: null, amount_rs: null });
+  // the bill's adjusted units: 11–17 took 43,400 kVAh more than its own OA (05–11's solar left)
+  const tod = [t(1, '05 to 11', 230800, 187400, 0, 187400), t(2, '11 to 17', 664800, 543900, 0, 389197.794),
+    t(3, '17 to 23', 302600, 237600, 15, 64666.77), t(4, '23 to 05', 241300, 182600, -15, 30621.413)];
   // the bill's available kVAh per window, as A and B with no losses and PF 1 (MWh × 1000 = kVAh)
   const rows = [
     { time_period: '5 hrs to 11 hrs', inter_state_schedule_mwh: 100, intra_state_share_mwh: 151.711277 },
@@ -174,28 +177,44 @@ test('A65’s November 2026 bill: the cap, the surplus moved to 11–17, and not
   [0, 154702.206, 172933.23, 151978.587].forEach((v, i) => close(buckets[i]!.gridKwh, v, 0.01));     // billable
   close(total.usedKwh, 671885.977, 0.01);
   close(total.leftKwh, 0); close(total.bankOutKwh, 0);
+  // without the printed adjusted units solar stays in its window: 05–11's 43,400 is banked, 11–17 draws it from the grid
+  const own = billBuckets({ tod: tod.map((x) => ({ ...x, adjusted_kvah: null })), rows, lineLossPct: 0, pf: 1, stu: 0 });
+  close(own.buckets[0]!.movedOutKwh, 0); close(own.buckets[0]!.solarLeftKwh, 43400, 0.01);
+  close(own.buckets[1]!.gridKwh, 154702.206 + 43400, 0.01);
 });
 
-test('surplus moves value for value: ÷ 0.85 into off-peak, ÷ 1.15 into peak, same-rate windows first', async () => {
+test('solar stays in its window: none of it goes to peak or off-peak, what’s left is banked', async () => {
   const { oaBuckets } = await import('../lib/oa-buckets.ts');
   const windows = [{ tod: 1, hours: '05 to 11', name: 'Normal' }, { tod: 2, hours: '11 to 17', name: 'Normal' },
     { tod: 3, hours: '17 to 23', name: 'Peak' }, { tod: 4, hours: '23 to 05', name: 'Off-peak' }];
-  const row = (p: string, solar: number) => ({ time_period: p, inter_state_schedule_mwh: 0, intra_state_share_mwh: solar });
-  // 11–17 holds 100 MWh of solar (no losses, so kWh = MWh × 1000) and uses none: only off-peak draws
+  const { buckets, total } = oaBuckets({ windows, rows: [{ time_period: '11 hrs to 17 hrs', inter_state_schedule_mwh: 0, intra_state_share_mwh: 100 }],
+    demandByBlock: flat(1000), stu: 0, wheeling: 0 });
+  buckets.forEach((b) => { close(b.movedInKwh, 0); close(b.movedOutKwh, 0); });
+  close(buckets[1]!.solarUsedKwh, 24000); close(buckets[1]!.solarLeftKwh, 76000);
+  [0, 2, 3].forEach((i) => close(buckets[i]!.gridKwh, 24000));
+  close(total.bankOutKwh, 76000 * 0.92);
+});
+
+test('IEX left moves value for value: ÷ 0.85 into off-peak, ÷ 1.15 into peak, same-rate windows first', async () => {
+  const { oaBuckets } = await import('../lib/oa-buckets.ts');
+  const windows = [{ tod: 1, hours: '05 to 11', name: 'Normal' }, { tod: 2, hours: '11 to 17', name: 'Normal' },
+    { tod: 3, hours: '17 to 23', name: 'Peak' }, { tod: 4, hours: '23 to 05', name: 'Off-peak' }];
+  const row = (p: string, iex: number) => ({ time_period: p, inter_state_schedule_mwh: iex, intra_state_share_mwh: 0 });
+  // 11–17 holds 100 MWh of IEX (no losses, so kWh = MWh × 1000) and uses none: only off-peak draws
   const off = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: only(93, 20, 1_000_000 / 32), stu: 0, wheeling: 0 });
   close(off.buckets[1]!.movedOutKwh, 100000); close(off.buckets[3]!.movedInKwh, 100000 / 0.85);
-  // only peak draws, and less than it would take: the rest stays to bank
+  // only peak draws, and less than it would take: the rest lapses (IEX is never banked)
   const peak = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: only(69, 92, 46000 / 24), stu: 0, wheeling: 0 });
   close(peak.buckets[2]!.movedInKwh, 46000); close(peak.buckets[2]!.gridKwh, 0);
-  close(peak.buckets[1]!.movedOutKwh, 46000 * 1.15); close(peak.buckets[1]!.solarLeftKwh, 100000 - 46000 * 1.15);
-  close(peak.total.bankOutKwh, (100000 - 46000 * 1.15) * 0.92);
+  close(peak.buckets[1]!.movedOutKwh, 46000 * 1.15); close(peak.buckets[1]!.iexLeftKwh, 100000 - 46000 * 1.15);
+  close(peak.total.bankOutKwh, 0);
   // a Normal window with room takes before peak and off-peak
   const all = oaBuckets({ windows, rows: [row('11 hrs to 17 hrs', 100)], demandByBlock: flat(1000), stu: 0, wheeling: 0 });
   close(all.buckets[0]!.movedInKwh, 24000); close(all.buckets[3]!.movedInKwh, 24000); close(all.buckets[2]!.movedInKwh, 24000);
   close(all.buckets[1]!.movedOutKwh, 24000 + 24000 * 0.85 + 24000 * 1.15);
   // 11–17 uses 24,000 itself first
-  close(all.buckets[1]!.solarUsedKwh, 24000);
-  close(all.buckets[1]!.solarLeftKwh, 100000 - 24000 - 24000 - 24000 * 0.85 - 24000 * 1.15);
+  close(all.buckets[1]!.iexUsedKwh, 24000);
+  close(all.buckets[1]!.iexLeftKwh, 100000 - 24000 - 24000 - 24000 * 0.85 - 24000 * 1.15);
 });
 
 test('the cap: OA over the window’s OA-month consumption lapses, IEX and solar in proportion', async () => {

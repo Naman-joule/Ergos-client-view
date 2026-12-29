@@ -1,13 +1,29 @@
 // "All plants" on the savings and bill page: the client's plants added together for one bill month. Figures only: no bill
 // documents, no per-plant bill comparison. Plants with no data for the month are named, not counted as zero.
+// Layout: the realised savings in the folder with four tiles beside it, each plant's figures, then the open access table.
 
-import type { Consolidated } from '@/lib/consolidated-billing';
-import { inr, rupees } from '@/lib/format';
+import type { CSSProperties } from 'react';
+import type { Consolidated, PlantFigures } from '@/lib/consolidated-billing';
+import { compact, inr, rupeeParts, rupees } from '@/lib/format';
+import { shortNames } from '@/lib/plant-names';
 import { Card } from '@/components/ui/Card';
+import { Chip } from '@/components/ui/Chip';
+import { Folder, Sheet } from '@/components/ui/Folder';
+import { Icon } from '@/components/ui/Icon';
+import { Track } from '@/components/ui/Track';
 import { Notice } from '@/components/ui/Empty';
 import { OaTable, type ConsolidatedOa } from './CalculatedBill';
 
 const list = (names: string[]) => names.join(', ');
+const pct = (part: number, whole: number) => `${((part / whole) * 100).toFixed(1)}%`;
+const perKwh = (rs: number, kwh: number) => (kwh > 0 ? `₹${(rs / kwh).toFixed(2)} / kWh` : '—');
+const rsL = (n: number) => `₹${compact(n)}`;
+const orDash = (n: number | null, f: (n: number) => string) => (n == null ? '—' : f(n));
+
+/** The open access a plant took this month, from what it paid: solar, IEX or both. */
+function sources(p: PlantFigures): ('solar' | 'iex')[] {
+  return [...((p.solarCostRs ?? 0) > 0 ? ['solar' as const] : []), ...((p.iexTotalRs ?? 0) > 0 ? ['iex' as const] : [])];
+}
 
 export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: {
   data: Consolidated;
@@ -22,7 +38,15 @@ export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: 
   const billed = data.bill.netPayableRs;
   const consumption = data.tod.reduce((a, t) => a + t.consumptionKvah, 0);
   const billable = data.tod.reduce((a, t) => a + t.billableKvah, 0);
-  const savingsOk = s.included.length > 0;
+  const energyRs = data.tod.reduce((a, t) => a + t.amountRs, 0);
+  const oaKwh = s.solarKwh + s.iexSettledKwh;
+  const savingsOk = s.included.length > 0 && s.savingsRs != null;
+  const grid = s.finalGridCostRs;
+  const { whole, paise } = rupeeParts(s.savingsRs ?? 0);
+  const short = shortNames(data.plants.map((p) => p.plantName));
+  const nameOf = new Map(data.plants.map((p, i) => [p.plantId, short[i] ?? p.plantName]));
+  const topSavings = Math.max(0, ...data.plants.map((p) => p.savingsRs ?? 0));
+  const hasBills = data.bill.included.length > 0;
 
   return (
     <>
@@ -41,14 +65,122 @@ export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: 
       ) : null}
 
       <div className="ecv-sb-stack">
-        <Card title={`All plants · ${bill} bill`} sub={`${plantCount} plant${plantCount === 1 ? '' : 's'} together`}>
-          <dl className="ecv-calc__meta">
-            <div><dt>Consumption</dt><dd>{inr(consumption, 3)} kVAh</dd></div>
-            <div><dt>Billable from the grid</dt><dd>{inr(billable, 3)} kVAh</dd></div>
-            <div><dt>Net payable (bills)</dt><dd>{billed != null ? rupees(billed, 2) : '—'}</dd></div>
-            <div><dt>Procurement cost</dt><dd>{savingsOk ? rupees(procurement, 2) : '—'}</dd></div>
-            <div><dt>Savings</dt><dd>{s.savingsRs != null ? rupees(s.savingsRs, 2) : '—'}</dd></div>
-          </dl>
+        <div className="ecv-all-hero">
+          <Folder sheets={savingsOk ? <>
+            <Sheet kicker="Solar">Landed<b>{perKwh(s.solarCostRs, s.solarKwh)}</b><div className="ecv-all-sheet__gap">Units</div><b>{inr(s.solarKwh, 0)} kWh</b></Sheet>
+            <Sheet kicker="IEX">Landed, incl. CSS<b>{perKwh(s.iexTotalRs, s.iexSettledKwh)}</b><div className="ecv-all-sheet__gap">Units</div><b>{inr(s.iexSettledKwh, 0)} kWh</b></Sheet>
+            <Sheet kicker="Grid">Avoided<b>{grid != null ? perKwh(grid, oaKwh) : '—'}</b><div className="ecv-all-sheet__gap">Basis</div><b>Bill ToD tariff</b></Sheet>
+          </> : undefined}>
+            <div className="eg-folder__head">
+              <h2 className="eg-folder__title">Savings</h2>
+              <p className="eg-folder__sub"><span className="ecv-nowrap">{plantCount} plant{plantCount === 1 ? '' : 's'} · {bill} bill</span></p>
+            </div>
+            <div className="ecv-settle-hero">
+              <div className="ecv-settle-hero__row">
+                <div>
+                  <div className="eg-overline ecv-on-folder-muted">Net savings, realised</div>
+                  {savingsOk ? <div className="ecv-big ecv-big--money ecv-all-big">{whole}<span>{paise}</span></div> : <div className="ecv-big">—</div>}
+                </div>
+                {savingsOk && grid
+                  ? <Chip lg tone={s.savingsRs! < 0 ? 'warning' : 'default'}><Icon name="arrow-up" size={14} />{pct(Math.abs(s.savingsRs!), grid)} {s.savingsRs! >= 0 ? 'below' : 'above'} the grid cost</Chip>
+                  : null}
+              </div>
+              {!savingsOk ? <p className="ecv-on-folder-muted">No plant has realised savings for {tradeMonth} yet.</p> : null}
+            </div>
+            {savingsOk && grid
+              ? <Track value={procurement / grid}
+                left={`Open access cost ${rsL(procurement)}`} leftNote={`Solar ${rsL(s.solarCostRs)} · IEX ${rsL(s.iexTotalRs)} incl. CSS`}
+                right={`Grid would have cost ${rsL(grid)}`} rightNote={`Same ${inr(oaKwh, 0)} kWh at the bill tariff`} />
+              : null}
+          </Folder>
+
+          <div className="ecv-all-tiles"><div className="ecv-all-tiles__grid">
+            <div className="eg-stat" data-series="demand">
+              <div className="eg-stat__top"><span className="eg-stat__label">Consumption</span></div>
+              <div className="eg-stat__date">{bill} · {data.bill.included.length || plantCount} plants</div>
+              <div className="eg-stat__value">{hasBills ? inr(consumption, 0) : '—'}<span className="eg-stat__unit">kVAh</span></div>
+              <div className="eg-stat__foot"><span>Sum of the bills</span></div>
+            </div>
+            <div className="eg-stat" data-series="solar">
+              <div className="eg-stat__top"><span className="eg-stat__label">Open access</span></div>
+              <div className="eg-stat__date">Net at the meter</div>
+              <div className="eg-stat__value">{savingsOk ? inr(oaKwh, 0) : '—'}<span className="eg-stat__unit">kWh</span></div>
+              <div className="eg-stat__foot"><span>{savingsOk ? `Solar ${compact(s.solarKwh)} · IEX ${compact(s.iexSettledKwh)}` : `UPSLDC accounts for ${tradeMonth}`}</span></div>
+            </div>
+            <div className="eg-stat" data-series="grid">
+              <div className="eg-stat__top"><span className="eg-stat__label">Billable from the grid</span></div>
+              <div className="eg-stat__date">After open access</div>
+              <div className="eg-stat__value">{hasBills ? inr(billable, 0) : '—'}<span className="eg-stat__unit">kVAh</span></div>
+              <div className="eg-stat__foot"><span>{hasBills && consumption > 0 ? `${pct(billable, consumption)} of consumption` : 'From the bills'}</span></div>
+            </div>
+            <div className="eg-stat" data-series="gov">
+              <div className="eg-stat__top"><span className="eg-stat__label">Net payable</span></div>
+              <div className="eg-stat__date">DISCOM bills</div>
+              <div className="eg-stat__value">{billed != null ? rupees(billed, 0) : '—'}</div>
+              <div className="eg-stat__foot"><span>{hasBills ? `ToD energy charge ${rsL(energyRs)}` : 'No bills yet'}</span></div>
+            </div>
+          </div></div>
+        </div>
+
+        <Card title="Savings by plant" sub="Most savings first · rate: the share of the grid cost each plant kept">
+          <div className="ecv-table-wrap">
+            <table className="ecv-table ecv-all-plants">
+              <thead>
+                <tr>
+                  <th scope="col">Plant</th>
+                  <th scope="col">Open access</th>
+                  <th scope="col">Savings <small className="ecv-sub">₹</small></th>
+                  <th scope="col" className="num">Rate</th>
+                  <th scope="col" className="num">Grid without OA <small className="ecv-sub">₹</small></th>
+                  <th scope="col" className="num">OA cost <small className="ecv-sub">₹, solar + IEX incl. CSS</small></th>
+                  <th scope="col" className="num">Consumption <small className="ecv-sub">kVAh</small></th>
+                  <th scope="col" className="num">Billable <small className="ecv-sub">kVAh</small></th>
+                  <th scope="col" className="num">Net payable <small className="ecv-sub">₹</small></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.plants.map((p) => {
+                  const oaCost = p.solarCostRs == null && p.iexTotalRs == null ? null : (p.solarCostRs ?? 0) + (p.iexTotalRs ?? 0);
+                  const src = sources(p);
+                  return (
+                    <tr key={p.plantId}>
+                      <th scope="row" title={p.plantName}>{nameOf.get(p.plantId)}</th>
+                      <td>{src.length
+                        ? <Chip>{src.map((k) => <span key={k} className={`ecv-all-dot ecv-all-dot--${k}`} />)}{src.map((k) => (k === 'solar' ? 'Solar' : 'IEX')).join(' + ')}</Chip>
+                        : <span className="ecv-muted">—</span>}</td>
+                      <td>
+                        {p.savingsRs == null ? <span className="ecv-muted">No savings yet</span> : (
+                          <span className="ecv-all-bar">
+                            <span className="ecv-all-bar__value">{inr(p.savingsRs, 0)}</span>
+                            <span className="ecv-all-bar__rail"><span style={{ '--w': `${topSavings > 0 ? Math.max(0, (p.savingsRs / topSavings) * 100) : 0}%` } as CSSProperties} /></span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="num">{p.savingsRs != null && p.finalGridCostRs ? pct(p.savingsRs, p.finalGridCostRs) : '—'}</td>
+                      <td className="num">{orDash(p.finalGridCostRs, (n) => inr(n, 0))}</td>
+                      <td className="num">{orDash(oaCost, (n) => inr(n, 0))}</td>
+                      <td className="num">{orDash(p.consumptionKvah, (n) => inr(n, 0))}</td>
+                      <td className="num">{orDash(p.billableKvah, (n) => inr(n, 0))}</td>
+                      <td className="num">{orDash(p.netPayableRs, (n) => inr(n, 0))}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">All {plantCount}</th>
+                  <td />
+                  <td className="ecv-all-total">{savingsOk ? inr(s.savingsRs!, 0) : '—'}</td>
+                  <td className="num">{savingsOk && grid ? pct(s.savingsRs!, grid) : '—'}</td>
+                  <td className="num">{grid != null ? inr(grid, 0) : '—'}</td>
+                  <td className="num">{savingsOk ? inr(procurement, 0) : '—'}</td>
+                  <td className="num">{hasBills ? inr(consumption, 0) : '—'}</td>
+                  <td className="num">{hasBills ? inr(billable, 0) : '—'}</td>
+                  <td className="num">{billed != null ? inr(billed, 0) : '—'}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </Card>
 
         <Card title="Open access savings, all plants by ToD slot" sub={oa ? `${oa.plants} plant${oa.plants === 1 ? '' : 's'} added up` : 'No plant has a DISCOM bill or estimate for this month'}>
@@ -59,20 +191,9 @@ export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: 
           )}
         </Card>
 
-        <Card title="Procurement and savings" sub={`Realised · from the UPSLDC energy accounts for ${tradeMonth}`}>
-          {savingsOk ? (
-            <dl className="ecv-calc__meta">
-              <div><dt>Grid cost without open access</dt><dd>{s.finalGridCostRs != null ? rupees(s.finalGridCostRs, 2) : '—'}</dd></div>
-              <div><dt>IEX cost incl. CSS</dt><dd>{rupees(s.iexTotalRs, 2)}</dd></div>
-              <div><dt>Solar cost</dt><dd>{rupees(s.solarCostRs, 2)}</dd></div>
-              <div><dt>Solar units settled</dt><dd>{inr(s.solarKwh, 0)} kWh</dd></div>
-              <div><dt>IEX units settled</dt><dd>{inr(s.iexSettledKwh, 0)} kWh</dd></div>
-              <div><dt>Savings</dt><dd>{s.savingsRs != null ? rupees(s.savingsRs, 2) : '—'}</dd></div>
-            </dl>
-          ) : (
-            <Notice>No plant has realised savings for {tradeMonth} yet.</Notice>
-          )}
-        </Card>
+        <p className="ecv-footnote ecv-muted">
+          Savings are realised from the UPSLDC energy accounts for {tradeMonth}. Consumption, billable units and net payable come from the {bill} bills.
+        </p>
       </div>
     </>
   );

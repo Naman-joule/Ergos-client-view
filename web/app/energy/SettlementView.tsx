@@ -129,6 +129,7 @@ export async function SettlementView({ sp }: { sp: SP }) {
   const t = s.total;
   // whose ToD windows these are, for the captions
   const windowsOf = {
+    tariff: 'the DISCOM’s ToD windows from the tariff on file',
     bill: `the ${use} DISCOM bill’s ToD windows`, 'plant-bill': 'the DISCOM’s ToD windows, from the plant’s latest bill',
     upsldc: `UPSLDC’s time periods for ${use}`, season: 'the DISCOM’s ToD windows for the season', oa: `UPSLDC’s time periods for ${oa}`
   }[data.windowsFrom];

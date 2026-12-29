@@ -3,10 +3,10 @@ import type { Query } from '../db';
 import { tableExists } from './exists';
 import { loadEnergyAccount, type EnergyAccountRow } from './upsldc';
 import { obligationByMonth } from './realised';
-import { billWindows, meterByBlock, plantState, tariffSlotsFor } from './settlement';
+import { billTodHours, billWindows, meterByBlock, plantState, tariffSlotsFor } from './settlement';
 import { addMonths } from '../bill-month';
 import { buildEstimatedBillInputs, estimateAheadDays, estimateMeterRange, type EstimateAssumptions } from '../bill-estimate';
-import { fixBillTodHours, isWinterBill } from '../oa-buckets';
+import { isWinterBill } from '../oa-buckets';
 import { projectedDemand } from '../oa-timeline';
 import { istToday } from '../time';
 import { WHEELING_LOSS, powerFactor } from '../settled';
@@ -267,7 +267,7 @@ export async function loadDiscomBill(q: Query, plantId: number, month: string | 
       line_loss_pct: printed.line_loss_pct ?? (up ? WHEELING_LOSS * 100 : null),
       power_factor: printed.power_factor ?? powerFactor(state, addMonths(pick.month, -1)),
     };
-    const tod = reading.kind === 'oa_adjustment' ? fixBillTodHours(pick.month, read.tod, up) : read.tod;
+    const tod = reading.kind === 'oa_adjustment' ? await billTodHours(q, plantId, pick.month, read.tod, up) : read.tod;
     const empty: DiscomBill = {
       months, basis: 'bill', estimate: null, reading, tod,
       savings: null, noUpsldc: false, obligation: { reportDays: 0, uploadedDays: 0, missingDays: 0 },

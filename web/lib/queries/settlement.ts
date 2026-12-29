@@ -17,9 +17,9 @@ import { discomSetOff } from '../oa-buckets';
 import { meterShift } from './today';
 import { loadEnergyAccount, type EnergyAccountRow } from './upsldc';
 import { slotBlocks, type BillTodIn } from '../bill-savings';
-import { bankChain, bankInFor, bankingOf, meterCovers, oaMonthCap, windowBlocks, type BankState, type ChainMonthIn, type OaBanking } from '../oa-banking';
+import { bankChain, bankInFor, bankingOf, capBillOf, meterCovers, oaMonthCap, windowBlocks, type BankState, type ChainMonthIn, type OaBanking } from '../oa-banking';
 import {
-  billBuckets, fixBillTodHours, isWinterBill, meterEnd, oaBuckets, slabName, upWindowsFor, windowSettlement, windowsFromPeriods,
+  billBuckets, fixBillTodHours, meterEnd, oaBuckets, billHoursFromTariff, pickBillWindows, slabName, upWindowsFor, windowSettlement, windowsFromPeriods, windowsFromTariff,
   type BucketRowIn, type BucketWindowIn, type OaBucket, type OaBucketTotal, type OaSources,
 } from '../oa-buckets';
 
@@ -299,9 +299,10 @@ export async function loadExcessHistory(q: Query, plantId: number): Promise<Exce
 
 export interface OaBucketsData {
   oaMonth: string; consumptionMonth: string;
-  /** where the windows came from: the month's read DISCOM bill, the plant's latest bill in the same season,
+  /** where the windows came from: the DISCOM tariff on file (state_grid_discom_tariff), the month's read DISCOM bill,
+   *  the plant's latest bill in the same season,
    *  UPSLDC's periods for the consumption month, the season's default (UP) or the OA month's own periods */
-  windowsFrom: 'bill' | 'plant-bill' | 'upsldc' | 'season' | 'oa';
+  windowsFrom: 'tariff' | 'bill' | 'plant-bill' | 'upsldc' | 'season' | 'oa';
   /** 'bill': the read DISCOM bill's consumption and line loss, kVAh (its grid is the bill's billable units);
    *  'meter': the plant meter's kWh over each window (this month, or a month whose bill isn't read);
    *  'forecast': the OA month has no UPSLDC account yet, so its day-ahead forecast stands in */
@@ -323,26 +324,87 @@ export interface OaBucketsData {
 
 export interface BillWindows { windows: BucketWindowIn[]; from: OaBucketsData['windowsFrom'] }
 
+/**
+ * The DISCOM's ToD windows per month from the tariff on file (state_grid_discom_tariff, a ToD type per block): the
+ * plant's own rows; for a month it has none, the windows most of the state's other plants have on file for it (the
+ * DISCOM's windows are the state's). Read once per transaction.
+ */
+export function tariffWindows(q: Query, plantId: number): Promise<Map<string, BucketWindowIn[]>> {
+  return once(q, `tariff-windows:${plantId}`, async () => {
+    const out = new Map<string, BucketWindowIn[]>();
+    if (!(await tableExists(q, 'state_grid_discom_tariff'))) return out;
+    const state = await plantState(q, plantId);
+    const rows = await q<{ p: number; m: string; block: number; tod_type: string }>(
+      `SELECT plant_id AS p, to_char(make_date(year, month, 1), 'YYYY-MM') AS m, block, tod_type
+         FROM state_grid_discom_tariff
+        WHERE tod_type IS NOT NULL AND (plant_id = $1 OR ($2::text IS NOT NULL AND lower(state) = lower($2::text)))`,
+      [plantId, state]);
+    const byPlantMonth = new Map<string, { block: number; tod_type: string }[]>();
+    for (const r of rows) {
+      const k = `${r.p}|${r.m}`;
+      byPlantMonth.set(k, [...(byPlantMonth.get(k) ?? []), r]);
+    }
+    const others = new Map<string, Map<string, { n: number; w: BucketWindowIn[] }>>();
+    for (const [k, blocks] of byPlantMonth) {
+      const [p, m] = k.split('|') as [string, string];
+      const w = windowsFromTariff(blocks);
+      if (!w || w.length < 2) continue;
+      if (Number(p) === plantId) { out.set(m, w); continue; }
+      const sets = others.get(m) ?? new Map<string, { n: number; w: BucketWindowIn[] }>();
+      const key = w.map((x) => x.hours).join('|');
+      sets.set(key, { n: (sets.get(key)?.n ?? 0) + 1, w });
+      others.set(m, sets);
+    }
+    for (const [m, sets] of others) {
+      if (out.has(m)) continue;
+      const best = [...sets.values()].sort((a, b) => b.n - a.n)[0];
+      if (best) out.set(m, best.w);
+    }
+    return out;
+  });
+}
+
+/** A read bill's ToD rows with their hours put right: the tariff's hours for the month where it has the same number of
+ *  windows (billHoursFromTariff), else the summer misprint fix (fixBillTodHours). */
+export async function billTodHours<T extends { tod: number; hours: string | null }>(
+  q: Query, plantId: number, month: string, rows: readonly T[], up: boolean,
+): Promise<T[]> {
+  const t = (await tariffWindows(q, plantId)).get(month);
+  return t && t.length === rows.length ? billHoursFromTariff(rows, t) : fixBillTodHours(month, rows, up);
+}
+
 /** Each consumption month's ToD windows (see OaBucketsData.windowsFrom), in the order the bill lists them: the
- *  month's read bill; else the plant's latest read bill in the same season (October–February or March–September:
+ *  DISCOM tariff on file for the month (a ToD type per block); else the month's read bill; else the plant's latest read bill in the same season (October–February or March–September:
  *  the DISCOM keeps a plant's windows, and its slabs change by season); else UPSLDC's periods for the month; else the
  *  season's default (UP); else the OA month's own periods (`oaPeriods`). Windows from a bill carry its slab's ToD
  *  name. Two queries at most, for any number of months, each made once per transaction. */
 export async function billWindows(q: Query, plantId: number, months: { month: string; oaPeriods: string[] }[]): Promise<Map<string, BillWindows>> {
   const out = new Map<string, BillWindows>();
+  // the DISCOM tariff on file (a ToD type per block, per month) comes first: its windows stand for the whole month
+  const tariff = await tariffWindows(q, plantId);
+  for (const { month } of months) {
+    const w = tariff.get(month);
+    if (w) out.set(month, { windows: w, from: 'tariff' });
+  }
+  if (months.every((m) => out.has(m.month))) return out;
   const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
   const rows = !(await tableExists(q, 'electricity_bill_reading_tod')) ? []
     : await once(q, `billtod:${plantId}`, () => q<{ m: string; tod: number; hours: string | null; slab_pct: number | null }>(
       `SELECT to_char(consumption_month, 'YYYY-MM') AS m, tod, hours, slab_pct::float8 AS slab_pct
          FROM electricity_bill_reading_tod WHERE plant_id = $1 AND hours IS NOT NULL
         ORDER BY consumption_month DESC, tod`, [plantId]));
+  const putHours = <T extends { tod: number; hours: string | null }>(m: string, r: readonly T[]) => {
+    const t = tariff.get(m);
+    return t && t.length === r.length ? billHoursFromTariff(r, t) : fixBillTodHours(m, r, up);
+  };
   const byMonth = new Map<string, typeof rows>();
   for (const r of rows) if (slotBlocks(r.hours).length) byMonth.set(r.m, [...(byMonth.get(r.m) ?? []), r]);
   const usable = [...byMonth]
     .filter(([, r]) => r.length >= 2)
-    .map(([m, r]) => [m, fixBillTodHours(m, r, up)] as const);   // newest first
+    .map(([m, r]) => [m, putHours(m, r)] as const);   // newest first
   for (const { month } of months) {
-    const pick = usable.find(([m]) => m === month) ?? usable.find(([m]) => m < month && isWinterBill(m) === isWinterBill(month));
+    if (out.has(month)) continue;
+    const pick = pickBillWindows(month, usable, up);
     if (pick) out.set(month, { windows: pick[1].map((r) => ({ tod: r.tod, hours: r.hours!, name: slabName(r.slab_pct) })),
       from: pick[0] === month ? 'bill' : 'plant-bill' });
   }
@@ -407,7 +469,7 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
            FROM electricity_bill_reading_tod WHERE plant_id = $1 AND consumption_month = $2::date ORDER BY tod`, [plantId, from]);
       if (tod.length >= 2 && tod.every((t) => t.hours && t.consumption_kvah != null)) {
         const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
-        const fixed = fixBillTodHours(consumptionMonth, tod, up);
+        const fixed = await billTodHours(q, plantId, consumptionMonth, tod, up);
         const pf = r.power_factor && r.power_factor > 0 ? r.power_factor : 1;
         // banked kWh in the bill's kVAh: ÷ PF; with banking, it replaces the bill's "extra purchased" as carried in
         const bankIn = bank === undefined ? undefined : bank?.known ? bankInFor(bank.parcels, windowBlocks(fixed), 1 / pf) : new Map<number, number>();
@@ -445,33 +507,35 @@ export async function loadOaBuckets(q: Query, plantId: number, consumptionMonth:
 }
 
 /** A plant's read OA adjustment bill for a consumption month: its ToD rows (hours put right) and PF; null if none. */
-async function readOaBill(q: Query, plantId: number, month: string): Promise<{ tod: BillTodIn[]; pf: number | null } | null> {
+async function readOaBill(q: Query, plantId: number, month: string): Promise<{ tod: (BillTodIn & { prev_kvah: number | null })[]; pf: number | null } | null> {
   if (!(await tableExists(q, 'electricity_bill_reading'))) return null;
   const [r] = await q<{ power_factor: number | null }>(
     `SELECT power_factor::float8 AS power_factor FROM electricity_bill_reading
       WHERE plant_id = $1 AND consumption_month = $2::date AND kind = 'oa_adjustment'`, [plantId, `${month}-01`]);
   if (!r) return null;
-  const tod = await q<BillTodIn>(
+  const tod = await q<BillTodIn & { prev_kvah: number | null }>(
     `SELECT tod, hours, consumption_kvah::float8 AS consumption_kvah, extra_prev_kvah::float8 AS extra_prev_kvah,
+            prev_kvah::float8 AS prev_kvah,
             billable_kvah::float8 AS billable_kvah, NULL::float8 AS oa_periphery_kwh, NULL::float8 AS available_kvah,
             adjusted_kvah::float8 AS adjusted_kvah, slab_pct::float8 AS slab_pct, NULL::float8 AS rate, NULL::float8 AS amount_rs
        FROM electricity_bill_reading_tod WHERE plant_id = $1 AND consumption_month = $2::date ORDER BY tod`, [plantId, `${month}-01`]);
   if (!tod.length) return null;
   const up = /uttar pradesh/i.test((await plantState(q, plantId)) ?? '');
-  return { tod: fixBillTodHours(month, tod, up), pf: r.power_factor };
+  return { tod: await billTodHours(q, plantId, month, tod, up), pf: r.power_factor };
 }
 
-/** The cap on each window's OA (lib/oa-banking.ts oaMonthCap): the OA month's consumption per window, from its read
- *  bill, else its meter. Undefined when neither is known. */
+/** The cap on each window's OA (lib/oa-banking.ts oaMonthCap): the OA month's consumption per window, from the next
+ *  bill's previous-month column, else its own read bill, else its meter. Undefined when none is known. */
 async function loadCap(q: Query, plantId: number, oaMonth: string, windows: BucketWindowIn[]): Promise<Map<number, number> | undefined> {
   const today = istToday();
   const current = today.slice(0, 7);
   if (oaMonth > current) return undefined;
-  const [bill, meter] = await Promise.all([
+  const [own, next, meter] = await Promise.all([
     oaMonth < current ? readOaBill(q, plantId, oaMonth) : Promise.resolve(null),
+    oaMonth < current ? readOaBill(q, plantId, addMonths(oaMonth, 1)) : Promise.resolve(null),
     meterByBlock(q, plantId, `${oaMonth}-01`, oaMonth === current ? today : lastDay(oaMonth)),
   ]);
-  return oaMonthCap(windows, oaMonth, today, bill, meter.get(oaMonth) ?? null, !!meterFault(plantId, oaMonth));
+  return oaMonthCap(windows, oaMonth, today, capBillOf(next, own), meter.get(oaMonth) ?? null, !!meterFault(plantId, oaMonth));
 }
 
 /**
@@ -496,8 +560,10 @@ export async function loadOaSeries(q: Query, plantId: number, month?: string): P
     isCurrent ? seriesMonth(q, plantId, next, null) : Promise.resolve(null),
     meterDaily(q, plantId, meterFrom, meterTo),
   ]);
-  // a plant whose meter is known to read wrong (lib/meter-faults.ts): a finished month's end comes from its read bill
-  const billEnd = !isCurrent && !isFuture && meterFault(plantId, ym) ? await loadOaBuckets(q, plantId, ym) : null;
+  // a plant whose meter is known to read wrong (lib/meter-faults.ts), or that has no meter data for the month: a finished
+  // month's end comes from its read bill
+  const noMeter = !meter.dates.some((d) => d.startsWith(ym));
+  const billEnd = !isCurrent && !isFuture && (meterFault(plantId, ym) || noMeter) ? await loadOaBuckets(q, plantId, ym) : null;
   return {
     billEnd: billEnd?.source === 'bill' && billEnd.bill?.pf ? billInKwh(billEnd, billEnd.bill.pf) : null,
     today: isFuture ? today : endDate,
@@ -586,6 +652,11 @@ async function bankChainOf(q: Query, plantId: number, today: string): Promise<Ma
     plantState(q, plantId),
   ]);
   const up = /uttar pradesh/i.test(state ?? '');
+  const tariff = await tariffWindows(q, plantId);
+  const putHours = <T extends { tod: number; hours: string | null }>(m: string, r: readonly T[]) => {
+    const t = tariff.get(m);
+    return t && t.length === r.length ? billHoursFromTariff(r, t) : fixBillTodHours(m, r, up);
+  };
   const todayDay = Number(today.slice(8, 10));
   const list: ChainMonthIn[] = [];
   for (const m of months) {
@@ -599,18 +670,20 @@ async function bankChainOf(q: Query, plantId: number, today: string): Promise<Ma
     const r = readings.find((x) => x.m === m);
     const tod = tods.filter((t) => t.m === m);
     const bill = !isCur && rows.length && r && tod.length >= 2 && tod.every((t) => t.hours && t.consumption_kvah != null)
-      ? { tod: fixBillTodHours(m, tod, up), lineLossPct: r.line_loss_pct, pf: r.power_factor } : null;
+      ? { tod: putHours(m, tod), lineLossPct: r.line_loss_pct, pf: r.power_factor } : null;
     const withData = mm?.withData ?? 0;
     // the current month: metered to today, projected to its end at its daily average (as loadOaBuckets projects it)
     const demandByBlock = isCur
       ? projectedDemand(mm?.demandByBlock ?? new Array<number>(96).fill(0), mm ?? null, days - todayDay)
       : mm?.demandByBlock ?? new Array<number>(96).fill(0);
     const complete = !!bill || (isCur ? withData > 0 && meterCovers(withData, todayDay - 1) : meterCovers(withData, days));
-    // the cap: the OA month's consumption per window (its bill, else its meter); a bill month has its own (prev_kvah)
+    // the cap: the OA month's consumption per window (this month's bill restating it, else the OA month's own bill,
+    // else its meter); a bill month has its own (prev_kvah)
     const oaR = readings.find((x) => x.m === oa);
     const oaTod = tods.filter((t) => t.m === oa);
+    const own = oaR && oaTod.length ? { tod: putHours(oa, oaTod), pf: oaR.power_factor } : null;
     const cap = bill ? null : oaMonthCap(windows, oa, today,
-      oaR && oaTod.length ? { tod: fixBillTodHours(oa, oaTod, up), pf: oaR.power_factor } : null,
+      capBillOf(r && tod.length ? { tod: putHours(m, tod), pf: r.power_factor } : null, own),
       meter.get(oa) ?? null, !!meterFault(plantId, oa));
     list.push({ month: m, windows, rows, demandByBlock, complete, provisional: isCur, bill, cap });
   }

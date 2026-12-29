@@ -17,7 +17,23 @@ export interface GroupBucketsData extends OaBucketsData {
   mixedWindows: boolean;
   /** how many plants have buckets in the sum */
   plants: number;
+  /** the plants added up by window set (one set unless mixedWindows), the most plants first */
+  sets: GroupWindowSet[];
 }
+
+/** Plants on the same ToD windows, added up. */
+export interface GroupWindowSet {
+  /** the set's windows: their labels, sorted and joined */
+  key: string;
+  /** the plants in the set: their places in the list summed (the group's plant order) */
+  plants: number[];
+  buckets: OaBucket[]; total: OaBucketTotal;
+  /** each window's plants (by label): what lapsed over the OA month's use, and the solar left, per plant */
+  byPlant: Record<string, GroupPlantShare[]>;
+}
+
+/** One plant's part of a group window: OA over the OA month's use (lapsed) and solar left. */
+export interface GroupPlantShare { plant: number; overCapKwh: number; solarLeftKwh: number }
 
 const SUM_KEYS = BUCKET_SUM_KEYS;
 
@@ -33,13 +49,11 @@ const ownShare = (b: OaBucketTotal) => (b.deliveredKwh > 0
 /** Where a window starts in the DISCOM's day (from 05:00), so the windows keep the bill's order. */
 const dayOrder = (b: OaBucket) => (b.tod === 0 || !b.blocks.length ? 999 : ((b.blocks[0]! - 21 + 96) % 96));
 
-/**
- * The plants' buckets added up per window, keyed by the window's label ("05:00–11:00"). Plants without figures (null)
- * are left out. Null when no plant has any.
- */
-export function sumBuckets(parts: (OaBucketsData | null | undefined)[]): GroupBucketsData | null {
-  const have = parts.filter((p): p is OaBucketsData => !!p && p.buckets.length > 0);
-  if (!have.length) return null;
+/** A plant's window set: its windows' labels, sorted ("Other" left out). Plants with the same set are added up together. */
+const windowSet = (p: OaBucketsData) => p.buckets.filter((b) => b.tod !== 0).map((b) => b.label).sort().join('|');
+
+/** Buckets added up per window, keyed by the window's label ("05:00–11:00"), in the day's order, with their total. */
+function addUp(have: OaBucketsData[]): { buckets: OaBucket[]; total: OaBucketTotal } {
   const byLabel = new Map<string, OaBucket>();
   for (const p of have) {
     // a plant whose own meter is short banks nothing out: its surplus isn't known (as its row shows)
@@ -58,8 +72,6 @@ export function sumBuckets(parts: (OaBucketsData | null | undefined)[]): GroupBu
       s.name ??= b.name;
     }
   }
-  const sets = have.map((p) => p.buckets.filter((b) => b.tod !== 0).map((b) => b.label).sort().join('|'));
-  const mixedWindows = new Set(sets).size > 1;
   const buckets = [...byLabel.values()].sort((a, b) => dayOrder(a) - dayOrder(b));
   let n = 0;
   for (const b of buckets) {
@@ -69,6 +81,37 @@ export function sumBuckets(parts: (OaBucketsData | null | undefined)[]): GroupBu
   const total = zeroTotal();
   for (const b of buckets) for (const k of SUM_KEYS) total[k] += b[k];
   total.usedShare = ownShare(total);
+  return { buckets, total };
+}
+
+/** Each window's plants (by the window's label, "Other" for periods in no window): lapsed and solar left per plant. */
+function sharesOf(parts: (OaBucketsData | null | undefined)[], members: number[]): Record<string, GroupPlantShare[]> {
+  const out: Record<string, GroupPlantShare[]> = {};
+  for (const i of members) {
+    for (const b of parts[i]!.buckets) {
+      const key = b.tod === 0 ? 'Other' : b.label;
+      (out[key] ??= []).push({ plant: i, overCapKwh: b.overCapKwh, solarLeftKwh: b.solarLeftKwh });
+    }
+  }
+  return out;
+}
+
+/**
+ * The plants' buckets added up per window, keyed by the window's label ("05:00–11:00"). Plants without figures (null)
+ * are left out. Null when no plant has any. Plants on different ToD windows are also added up apart, one set per
+ * window set (`sets`, the most plants first), so each set can be drawn on its own windows; `buckets` has every window.
+ */
+export function sumBuckets(parts: (OaBucketsData | null | undefined)[]): GroupBucketsData | null {
+  const idx = parts.map((p, i) => (p && p.buckets.length > 0 ? i : -1)).filter((i) => i >= 0);
+  const have = idx.map((i) => parts[i]!);
+  if (!have.length) return null;
+  const { buckets, total } = addUp(have);
+  const bySet = new Map<string, number[]>();
+  idx.forEach((i, j) => { const k = windowSet(have[j]!); bySet.set(k, [...(bySet.get(k) ?? []), i]); });
+  const sets: GroupWindowSet[] = [...bySet.values()]
+    .map((members) => ({ key: windowSet(parts[members[0]!]!), plants: members, ...addUp(members.map((i) => parts[i]!)), byPlant: sharesOf(parts, members) }))
+    .sort((a, b) => b.plants.length - a.plants.length || dayOrder(a.buckets[0]!) - dayOrder(b.buckets[0]!));
+  const mixedWindows = sets.length > 1;
 
   const first = have[0]!;
   const withData = Math.max(...have.map((p) => p.days.withData));
@@ -95,7 +138,7 @@ export function sumBuckets(parts: (OaBucketsData | null | undefined)[]): GroupBu
     days: { withData, to, partial: have.some((p) => p.days.partial) },
     projected,
     ...(first.day ? { day: first.day } : {}),
-    mixedWindows, plants: have.length,
+    mixedWindows, plants: have.length, sets,
   };
 }
 

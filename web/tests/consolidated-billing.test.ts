@@ -136,3 +136,25 @@ test('a slot only some plants have is added up from those plants', () => {
   assert.deepEqual(c.tod.map((t) => [t.tod, t.plants]), [[1, 1], [2, 1]]);
   assert.equal(c.hoursDiffer, false);
 });
+
+test('each plant keeps its own figures, most savings first, plants without savings last', () => {
+  const tod = (c: number, b: number) => [{ tod: 1, hours: '05 to 10', consumption_kvah: c, billable_kvah: b, amount_rs: 1 }];
+  const plants = [
+    plant(1, { account: [], discom: bill(900, tod(40, 30)) }), // no UPSLDC account: savings null, bill kept
+    plant(2, { account: [{ name: 'b' } as unknown as EnergyAccountRow], discom: bill(500, tod(20, 15)) }),
+    plant(3, { account: [{ name: 'c' } as unknown as EnergyAccountRow] }), // no bill
+  ];
+  const c = consolidate(plants, fakeSavings({
+    b: sv({ savingsRs: 50, finalGridCostRs: 500, solarCostRs: 100, iexTotalRs: 150 }),
+    c: sv({ savingsRs: 80, finalGridCostRs: 800, solarCostRs: 300, iexTotalRs: 0 }),
+  }));
+  assert.deepEqual(c.plants.map((p) => p.plantId), [3, 2, 1]);
+  assert.deepEqual(c.plants[1], {
+    plantId: 2, plantName: 'Plant 2', savingsRs: 50, finalGridCostRs: 500, solarCostRs: 100, iexTotalRs: 150,
+    consumptionKvah: 20, billableKvah: 15, netPayableRs: 500,
+  });
+  assert.equal(c.plants[0]!.netPayableRs, null);
+  assert.equal(c.plants[0]!.consumptionKvah, null);
+  assert.equal(c.plants[2]!.savingsRs, null);
+  assert.equal(c.plants[2]!.consumptionKvah, 40);
+});

@@ -11,10 +11,13 @@
 // The DISCOM's rules (PVVNL OA adjustment bill, e.g. A65's November 2026), applied in every month:
 //   1. a window's OA is capped at the window's consumption in the OA month: what's over ("extra purchased OA") lapses;
 //   2. the rest (and solar banked in) is set against this month's consumption in the window: IEX, banked, then solar;
-//   3. what a window has left is credited to the month's other windows that still draw on the grid, value for value at
-//      their ToD rates: units × (1 + slab of the giving window) ÷ (1 + slab of the taking one), so ÷ 0.85 into off-peak
-//      and ÷ 1.15 into peak. Same-rate windows take first, then cheaper, then dearer (the rupees are the same either way);
-//   4. only solar still left after that is banked into the next month (lib/oa-banking.ts).
+//   3. the IEX a window has left is credited to the month's other windows that still draw on the grid, value for value
+//      at their ToD rates: units × (1 + slab of the giving window) ÷ (1 + slab of the taking one), so ÷ 0.85 into
+//      off-peak and ÷ 1.15 into peak. Same-rate windows take first, then cheaper, then dearer (the rupees are the same
+//      either way). Solar stays in its own window: 66 of the first 70 bills read never credit it elsewhere. Only where a
+//      read bill prints a window adjusted beyond its own OA, and the units can only be another window's solar (A65
+//      Nov 2026, B2 Mar 2026, 155 Oct and Nov 2026), is solar credited, as far as the bill shows;
+//   4. solar left in its window is banked into the next month (lib/oa-banking.ts).
 
 import {
   STU_LOSS, WHEELING_LOSS, addFigures, periodBlocks, settleAgainst, zeroFigures, type SettlementSlot, type TodSettlement,
@@ -195,13 +198,13 @@ function finish(b: OaBucket): OaBucket {
 }
 
 /**
- * 3. What each window has left goes to the month's other windows that still draw on the grid, value for value: x
+ * 3. The IEX each window has left goes to the month's other windows that still draw on the grid, value for value: x
  * units out of a window at slab s become x × (1 + s) ÷ (1 + s′) units in a window at slab s′. Same-rate windows take
- * first, then cheaper (off-peak), then dearer (peak), each in the day's order. Banked solar left goes first (it would
- * lapse), then IEX, then solar, so solar stays to be banked only when no window can take it. Never cyclic: a window
- * with anything left has no grid. The buckets are changed in place.
+ * first, then cheaper (off-peak), then dearer (peak), each in the day's order. Solar stays in its window (and is banked)
+ * unless `moveSolar`: a read bill that prints the credit (billBuckets), when banked solar left goes first, then IEX,
+ * then solar. Never cyclic: a window with anything left has no grid. The buckets are changed in place.
  */
-export function moveSurplus(buckets: OaBucket[], room?: Map<number, number>): void {
+export function moveSurplus(buckets: OaBucket[], room?: Map<number, number>, moveSolar = false): void {
   const wins = buckets.filter((b) => b.tod !== 0);
   // a read bill prints where it credited the surplus: each window takes no more than the bill shows it taking
   const left = room ? new Map(room) : null;
@@ -209,7 +212,7 @@ export function moveSurplus(buckets: OaBucket[], room?: Map<number, number>): vo
   const rank = (g: OaBucket, v: OaBucket) => (v.slabPct === g.slabPct ? 0 : v.slabPct < g.slabPct ? 1 : 2);
   for (const g of wins) {
     const takers = wins.filter((v) => v !== g).sort((a, b) => rank(g, a) - rank(g, b) || b.slabPct - a.slabPct || a.tod - b.tod);
-    for (const src of ['bankLeftKwh', 'iexLeftKwh', 'solarLeftKwh'] as const) {
+    for (const src of moveSolar ? (['bankLeftKwh', 'iexLeftKwh', 'solarLeftKwh'] as const) : (['iexLeftKwh'] as const)) {
       for (const v of takers) {
         if (g[src] <= 1e-9) break;
         const fg = 1 + g.slabPct / 100, fv = 1 + v.slabPct / 100;
@@ -336,7 +339,9 @@ function totalOf(buckets: OaBucket[]): OaBucketTotal {
  * lapses), set against the window's consumption, then the surplus credited across windows at the bill's slabs. The
  * grid left is the bill's billable units.
  */
-export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOfBlock, bankIn }: {
+export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOfBlock, bankIn, moveSolar }: {
+  /** credit solar left to other windows; default: only as far as the bill's printed adjusted units show (room) */
+  moveSolar?: boolean;
   tod: (BillTodIn & { prev_kvah?: number | null })[]; rows: BucketRowIn[]; lineLossPct: number | null; pf: number | null; stu?: number;
   nameOfBlock?: (block: number) => string | null;
   /** solar banked in from the month before, per window (tod → kVAh, after the banking loss) */
@@ -372,7 +377,7 @@ export function billBuckets({ tod, rows, lineLossPct, pf, stu = STU_LOSS, nameOf
   const room = printed.every(([, a]) => typeof a === 'number')
     ? new Map(printed.map(([b, a]) => [b.tod, Math.max(0, a! - (b.iexUsedKwh + b.bankUsedKwh + b.solarUsedKwh))]))
     : undefined;
-  moveSurplus(buckets, room);
+  moveSurplus(buckets, room, moveSolar ?? !!room);
   buckets.forEach(finish);
   return { buckets, total: totalOf(buckets) };
 }
@@ -403,6 +408,64 @@ export function fixBillTodHours<T extends { tod: number; hours: string | null }>
   // slots 1–4 of a UP summer bill are the summer windows whatever hours were printed (winter, blank or otherwise)
   if (!sorted.every((r, i) => r.tod === i + 1)) return [...rows];
   return sorted.map((r, i) => ({ ...r, hours: UP_TOD_WINDOWS.summer[i]! }));
+}
+
+/** A tariff ToD type ("off_peak_1", "PEAK", "normal_2") as a window name: Normal, Peak or Off-peak. */
+const tariffKind = (type: string) => {
+  const t = type.toLowerCase().replace(/[^a-z]/g, '');
+  return t.startsWith('offpeak') ? 'Off-peak' : t.startsWith('peak') ? 'Peak' : t.startsWith('normal') ? 'Normal' : null;
+};
+const hourOf = (block: number) => String(Math.floor(((block - 1) % 96) / 4)).padStart(2, '0');
+
+/**
+ * The DISCOM's ToD windows from the tariff on file (state_grid_discom_tariff: a ToD type per 15-minute block, 1 =
+ * 00:00–00:15). Walking the day from 05:00, a window ends where the type changes; the two runs either side of
+ * midnight join when they are the same kind (off_peak_2 23–24 and off_peak_1 00–05 make 23–05). Hours are written as
+ * the bill writes them ("05 to 11"), windows numbered in the day's order. Null unless all 96 blocks are typed and every
+ * window starts and ends on the hour.
+ */
+export function windowsFromTariff(blocks: { block: number; tod_type: string }[]): BucketWindowIn[] | null {
+  const type = new Map(blocks.map((b) => [b.block, b.tod_type]));
+  if (type.size !== 96 || [...type.keys()].some((b) => b < 1 || b > 96)) return null;
+  const order = Array.from({ length: 96 }, (_, i) => ((i + 20) % 96) + 1);   // 21..96, 1..20
+  const runs: { type: string; from: number; to: number }[] = [];
+  for (const b of order) {
+    const t = type.get(b)!;
+    const last = runs.at(-1);
+    const joins = last && (last.type === t || (b === 1 && tariffKind(last.type) != null && tariffKind(last.type) === tariffKind(t)));
+    if (joins) { last.to = b; last.type = t; } else runs.push({ type: t, from: b, to: b });
+  }
+  if (runs.some((r) => (r.from - 1) % 4 !== 0 || r.to % 4 !== 0)) return null;
+  return runs.map((r, i) => ({ tod: i + 1, hours: `${hourOf(r.from)} to ${hourOf(r.to + 1)}`, name: tariffKind(r.type) }));
+}
+
+/**
+ * A read bill's ToD rows on the DISCOM tariff's hours for the month (windowsFromTariff): some bills print the other
+ * season's hours (B2's February 2026 bill printed the summer hours while its slabs, 0 / 0 / +15% / −15%, are the
+ * winter ones). The bill's figures stay with their TOD rows; the hours come from the tariff, row by row in the day's
+ * order from 05:00 (TOD-1 is the bill's first window). Rows unchanged when the counts differ or there is no tariff.
+ */
+export function billHoursFromTariff<T extends { tod: number; hours: string | null }>(
+  rows: readonly T[], tariff: readonly BucketWindowIn[] | null | undefined,
+): T[] {
+  if (!tariff || tariff.length !== rows.length || rows.length < 2) return [...rows];
+  return [...rows].sort((a, b) => a.tod - b.tod).map((r, i) => ({ ...r, hours: tariff[i]!.hours }));
+}
+
+/**
+ * Which read bill's windows a consumption month takes (`usable`: the plant's bills with windows, newest first): the
+ * month's own bill; else the plant's latest bill in the same season. For a UP plant a borrowed bill must carry the
+ * season's windows (upWindowsFor), since some bills print the other season's hours; one that doesn't is passed over.
+ * Null when none fits.
+ */
+export function pickBillWindows<R extends { hours: string | null }>(
+  month: string, usable: readonly (readonly [string, R[]])[], isUp: boolean,
+): readonly [string, R[]] | null {
+  const own = usable.find(([m]) => m === month);
+  if (own) return own;
+  const season = upWindowsFor(month).map((w) => slotBlocks(w.hours).join(',')).sort().join('|');
+  return usable.find(([m, rows]) => m < month && isWinterBill(m) === isWinterBill(month)
+    && (!isUp || rows.map((r) => slotBlocks(r.hours ?? '').join(',')).sort().join('|') === season)) ?? null;
 }
 
 /** Windows from UPSLDC periods ("5 hrs to 11 hrs"), in the day's order from 05:00. */

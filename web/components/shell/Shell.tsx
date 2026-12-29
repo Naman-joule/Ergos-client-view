@@ -13,7 +13,7 @@ import { ago, timeState } from '@/lib/time-state';
 import { isInternal } from '@/lib/audience';
 
 export type Page = 'overview' | 'energy' | 'savings-bill' | 'prices' | 'reports' | 'load' | 'settlement' | 'bills' | 'account'
-  | 'plan' | 'season' | 'production' | 'iexbill';
+  | 'plan' | 'season' | 'production' | 'iexbill' | 'annual';
 /** Page titles: a lead and one word in accent, as Harmony's screen headlines do. */
 const TITLES: Record<Page, [string, string]> = {
   overview: ['Plant', 'overview'], energy: ['Your', 'energy'],
@@ -21,6 +21,7 @@ const TITLES: Record<Page, [string, string]> = {
   prices: ['IEX', 'prices'], reports: ['IEX obligation', 'reports'], load: ['Plant load', 'report'],
   settlement: ['Consumption and', 'settlement'], bills: ['Electricity', 'bills'], account: ['Your', 'account'],
   plan: ['Month', 'plan'], season: ['Plan', 'seasonality'], production: ['Production', 'history'], iexbill: ['Billing', 'account'],
+  annual: ['Annual', 'summary'],
 };
 /** The Energy hub's views the sidebar lists; `energy` on a page says which one is showing. */
 export type EnergyView = 'day' | 'last7' | 'mtd' | 'custom' | 'settlement';
@@ -71,6 +72,7 @@ export function Shell({ user, page, energy, title, liveBlock, syncLag, themeMode
     { page: 'settlement' as Page, href: '/reports/consumption-settlement', label: 'Consumption & settlement', show: canEnergy },
     { page: 'reports' as Page, href: '/market/reports', label: 'IEX obligation', show: user.permissions.has('view_iex') },
     { page: 'bills' as Page, href: '/reports/bills', label: 'Electricity bills', show: user.permissions.has('view_billing') },
+    { page: 'annual' as Page, href: '/reports/annual', label: 'Annual summary', show: user.permissions.has('view_billing') },
   ].filter((r) => r.show);
   // Planning: Joulewise staff only
   const planning = user.permissions.has('manage_planning') ? [

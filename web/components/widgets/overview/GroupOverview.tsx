@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { Chip } from '@/components/ui/Chip';
 import { Folder, Sheet } from '@/components/ui/Folder';
 import { StatTile } from '@/components/ui/StatTile';
@@ -7,7 +6,6 @@ import { MonthChain, billChainSteps } from '@/components/widgets/savings/MonthCh
 import { addMonths, monthLabel } from '@/lib/bill-month';
 import { inr } from '@/lib/format';
 import { anchorKey, groupSummary } from '@/lib/group-overview';
-import { href } from '@/lib/page-params';
 import { meterFault } from '@/lib/meter-faults';
 import { loadGroupSeries } from '@/lib/queries/group';
 import type { PlantRow } from '@/lib/queries/scope';
@@ -44,13 +42,14 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
   const noOa = sum.rows.filter((r) => !r.hasOa);
   // plants whose meter reads wrong: their finished month comes from the read bill (lib/meter-faults.ts)
   const billRows = sum.rows.filter((r) => r.source === 'bill');
-  const peak = g?.buckets.find((b) => /peak/i.test(b.name ?? '') && !/off/i.test(b.name ?? ''));
+  const faultRows = billRows.filter((r) => meterFault(r.id, month));
+  const noMeterRows = billRows.filter((r) => !meterFault(r.id, month));
+  // the peak window of the window set with the most plants (plants on other windows have their own peak)
+  const peak = (g?.sets[0]?.buckets ?? g?.buckets)?.find((b) => /peak/i.test(b.name ?? '') && !/off/i.test(b.name ?? ''));
   const consumptionWord = isNext ? 'Projected consumption' : isCurrent ? 'Consumption so far' : 'Consumption';
   const dateNote = isNext ? `${billLabel} · projected` : `${billLabel} · to ${dayMon(g?.days.to ?? day)}`;
-  const plantHref = (id: number) => href('/', { client: clientId, plant: id, month });
   // solar banked in from last month and used (each plant into itself), and this month's surplus banked into the next
   const banked = t.bankUsedKwh > EPS ? ` · banked ${mwh(t.bankUsedKwh)}` : '';
-  const hasBanking = sum.rows.some((r) => r.bankKwh > EPS || r.bankOutKwh > EPS);
 
   return (
     <>
@@ -70,7 +69,6 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
                 <div className="ecv-big">{mwh(t.demandKwh)}<span> MWh</span></div>
                 <div className="ecv-ov-hero__row">
                   <Chip lg>{pct(t.usedKwh, t.demandKwh)} met by open access</Chip>
-                  <a className="eg-btn eg-btn--sm ecv-ov-hero__link" href="#by-plant">By plant</a>
                 </div>
                 <Track value={t.usedKwh / t.demandKwh} left={`OA ${mwh(t.usedKwh)} MWh`} leftNote={`IEX ${mwh(t.iexUsedKwh)} · solar ${mwh(t.solarUsedKwh)}${banked}`}
                   right={`Grid ${mwh(t.gridKwh)} MWh`} rightNote="Drawn from the DISCOM" />
@@ -96,7 +94,7 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
           <StatTile series="iex" label="Excess OA" icon="bell" date="Unused, plant by plant"
             value={hasDemand ? mwh(t.leftKwh) : '—'} unit="MWh"
             foot={t.leftKwh > EPS ? `IEX ${mwh(t.iexLeftKwh)} · solar ${mwh(t.solarLeftKwh)}${t.bankOutKwh > EPS ? ` → banked ${mwh(t.bankOutKwh)}` : ''}`
-              : t.overCapKwh > EPS ? `Over ${monthLabel(oaMonth)} use ${mwh(t.overCapKwh)} lapsed` : undefined}
+              : undefined}
             footChip={shortMeter.length
               ? <Chip tone="warning" title={shortMeter.map((r) => `${r.name}: ${r.withData} of ${r.days} days metered`).join('; ')}>
                   {shortMeter.length === 1 ? 'Short meter' : `${shortMeter.length} short meters`}</Chip>
@@ -105,71 +103,18 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
       </div>
 
       <div className="ecv-ov-row ecv-ov-row--stack">
-        <GroupBucketsPanel key={`group:${clientId}:${month}`} plantIds={plants.map((p) => p.plant_id)} current={month} today={today}
+        <GroupBucketsPanel key={`group:${clientId}:${month}`} plantIds={plants.map((p) => p.plant_id)}
+          plantNames={plants.map((p) => p.name)} current={month} today={today}
           initial={g} plantCount={plants.length} />
       </div>
 
-      <section id="by-plant" className="eg-card ecv-pd-anchor" aria-label="By plant">
-        <div className="eg-card__head">
-          <div>
-            <h3 className="eg-card__title">By plant</h3>
-            <p className="eg-card__sub">Each plant’s consumption and how it was met, {isNext ? 'projected for' : 'to'} {dayMon(day)} · a plant opens its own Overview</p>
-          </div>
+      {billRows.length || noOa.length ? (
+        <div className="ecv-group-notes">
+          {faultRows.length ? <p className="eg-muted ecv-group-note">{faultRows.map((r) => r.name).join(', ')}: {meterFault(faultRows[0]!.id, month)?.note.replace(/^The plant meter/, 'the plant meter') ?? 'the meter reads wrong'}, so {billLabel} is taken from {faultRows.length === 1 ? 'its' : 'their'} read DISCOM bill (MWh = MVAh × power factor) rather than the meter. The day slider before the month’s last day still shows the meter.</p> : null}
+          {noMeterRows.length ? <p className="eg-muted ecv-group-note">{noMeterRows.map((r) => r.name).join(', ')}: no meter data for {billLabel}, so the month is taken from {noMeterRows.length === 1 ? 'its' : 'their'} read DISCOM bill (MWh = MVAh × power factor), on the DISCOM tariff’s ToD windows.</p> : null}
+          {noOa.length ? <p className="eg-muted ecv-group-note">{noOa.map((r) => r.name).join(', ')}: no OA figures for {monthLabel(oaMonth)}, so all of {noOa.length === 1 ? 'its' : 'their'} consumption is counted as grid and {noOa.length === 1 ? 'it is' : 'they are'} left out of the buckets.</p> : null}
         </div>
-        <div className="ecv-table-wrap">
-          <table className="ecv-table ecv-group-table">
-            <thead>
-              <tr><th>Plant</th><th className="num">Consumption<small>MWh</small></th><th className="num">Of group</th><th className="num">IEX<small>MWh</small></th>
-                <th className="num">Solar<small>MWh</small></th>{hasBanking ? <th className="num">Banked in<small>used · MWh</small></th> : null}<th className="num">Grid<small>MWh</small></th><th>Mix</th><th className="num">Excess OA<small>MWh</small></th>
-                {hasBanking ? <th className="num">Banks out<small>MWh</small></th> : null}<th>Meter</th></tr>
-            </thead>
-            <tbody>
-              {sum.rows.map((r) => {
-                const d = r.demandKwh;
-                const w = (v: number) => (d > 0 ? `${(v / d) * 100}%` : '0%');
-                return (
-                  <tr key={r.id}>
-                    <td className="nowrap"><Link className="ecv-link" href={plantHref(r.id)}>{r.name}</Link></td>
-                    <td className="num">{d > EPS ? mwh(d) : '—'}</td>
-                    <td className="num">{pct(d, t.demandKwh)}</td>
-                    <td className="num">{r.iexUsedKwh > EPS ? mwh(r.iexUsedKwh) : '—'}</td>
-                    <td className="num">{r.solarUsedKwh > EPS ? mwh(r.solarUsedKwh) : '—'}</td>
-                    {hasBanking ? <td className="num">{r.bankUnknown ? <Chip tone="warning" title="The month before's meter is short, so its surplus isn't known">Not known</Chip>
-                      : r.bankKwh > EPS ? <span title={`${mwh(r.bankKwh)} MWh banked in · ${mwh(r.bankLeftKwh)} ${isNext || isCurrent ? 'not used yet' : 'lapsed'}`}>{mwh(r.bankUsedKwh)}</span> : '—'}</td> : null}
-                    <td className="num">{d > EPS ? mwh(r.gridKwh) : '—'}</td>
-                    <td>
-                      {d > EPS ? (
-                        <div className="ecv-group-mix" role="img" aria-label={`IEX ${pct(r.iexUsedKwh, d)}, banked solar ${pct(r.bankUsedKwh, d)}, solar ${pct(r.solarUsedKwh, d)}, grid ${pct(r.gridKwh, d)}`}>
-                          {r.iexUsedKwh > EPS ? <i className="ecv-ov-sw--iex" style={{ width: w(r.iexUsedKwh) }} /> : null}
-                          {r.bankUsedKwh > EPS ? <i className="ecv-ov-sw--bank" style={{ width: w(r.bankUsedKwh) }} /> : null}
-                          {r.solarUsedKwh > EPS ? <i className="ecv-ov-sw--solar" style={{ width: w(r.solarUsedKwh) }} /> : null}
-                          {r.gridKwh > EPS ? <i className="ecv-ov-sw--grid" style={{ width: w(r.gridKwh) }} /> : null}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="num">{r.iexLeftKwh + r.bankLeftKwh + r.solarLeftKwh > EPS ? mwh(r.iexLeftKwh + r.bankLeftKwh + r.solarLeftKwh) : '—'}</td>
-                    {hasBanking ? <td className="num">{r.bankOutUnknown ? <Chip tone="warning" title="This month's meter is short, so its surplus solar can't be told from missing meter data">Not known</Chip>
-                      : r.bankOutKwh > EPS ? mwh(r.bankOutKwh) : '—'}</td> : null}
-                    <td className="nowrap">
-                      {!r.hasOa ? <Chip tone="warning">{series[plants.findIndex((p) => p.plant_id === r.id)] ? 'No OA account' : 'Not loaded'}</Chip>
-                        : isNext ? <Chip>{r.source === 'forecast' ? 'Forecast' : 'Projected'}</Chip>
-                        : r.source === 'bill' ? <Chip tone="accent" title={`${meterFault(r.id, month)?.note ?? 'The meter reads wrong'}: the month is taken from DISCOM bill${r.billNo ? ` ${r.billNo}` : ''} (MWh = MVAh × power factor)`}>DISCOM bill</Chip>
-                        : <Chip tone={r.withData < r.days * 0.8 ? 'warning' : 'accent'}>{r.withData} of {r.days} days</Chip>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr><td>{plants.length} plants</td><td className="num">{mwh(t.demandKwh)}</td><td className="num">100%</td><td className="num">{mwh(t.iexUsedKwh)}</td>
-                <td className="num">{mwh(t.solarUsedKwh)}</td>{hasBanking ? <td className="num">{mwh(t.bankUsedKwh)}</td> : null}<td className="num">{mwh(t.gridKwh)}</td><td /><td className="num">{mwh(t.leftKwh)}</td>
-                {hasBanking ? <td className="num">{mwh(t.bankOutKwh)}</td> : null}<td /></tr>
-            </tfoot>
-          </table>
-        </div>
-        {billRows.length ? <p className="eg-muted ecv-group-note">{billRows.map((r) => r.name).join(', ')}: {meterFault(billRows[0]!.id, month)?.note.replace(/^The plant meter/, 'the plant meter') ?? 'the meter reads wrong'}, so {billLabel} is taken from {billRows.length === 1 ? 'its' : 'their'} read DISCOM bill (MWh = MVAh × power factor) rather than the meter. The day slider before the month’s last day still shows the meter.</p> : null}
-        {noOa.length ? <p className="eg-muted ecv-group-note">{noOa.map((r) => r.name).join(', ')}: no OA figures for {monthLabel(oaMonth)}, so all of {noOa.length === 1 ? 'its' : 'their'} consumption is counted as grid and {noOa.length === 1 ? 'it is' : 'they are'} left out of the buckets.</p> : null}
-      </section>
+      ) : null}
     </>
   );
 }
