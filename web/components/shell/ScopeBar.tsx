@@ -4,7 +4,7 @@ import { inr } from '@/lib/format';
 import { iconSvg } from '@/lib/ui/icon-svg';
 import { resolveLogoUrl } from '@/lib/logo';
 import { ClientSwitcher, type ClientOption } from './ClientSwitcher';
-import { PlantSwitcher, type AllPlants, type PlantOption } from './PlantSwitcher';
+import { PlantSwitcher, type AllPlants, type GroupOption, type PlantOption } from './PlantSwitcher';
 import { StickyBar } from './StickyBar';
 
 function initials(name: string): string {
@@ -50,21 +50,29 @@ export function scopeIcons() {
  * The page's scope: which client (switcher) and which plant (grid), plus page controls on the right
  * (day pager on Today, period on Savings).
  */
-export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls, below, sticky, denied, all }: {
+export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls, below, sticky, denied, groupHref, group, all }: {
   scope: Scope; client: ClientRow; plant: PlantRow;
   clientHref: (c: ClientRow) => string; plantHref: (p: PlantRow) => string;
-  /** the "All plants" entry of the plant switcher, when the page offers it */
-  all?: AllPlants;
   controls?: ReactNode; below?: ReactNode;
   /** what follows the user down the page; default: the controls, else what's below */
   sticky?: ReactNode;
   /** the URL asked for a plant or client this user can't see; say so instead of silently switching */
   denied?: boolean;
+  /** offer the client's whole group first in the plant list (the Overview only), linking here */
+  groupHref?: string;
+  /** the group is what the page shows */
+  group?: boolean;
+  /** the Savings & bill page's "All plants" entry, when that page offers it (see AllPlants) */
+  all?: AllPlants;
 }) {
   const opts = scopeOptions(scope, client.client_id);
   const clients: ClientOption[] = opts.clients.map((c) => ({ ...c, href: clientHref(scope.clients.find((x) => x.client_id === c.id)!) }));
   const plants: PlantOption[] = opts.plants.map((p) => ({ ...p, href: plantHref(scope.plants.find((x) => x.plant_id === p.id)!) }));
   const icons = scopeIcons();
+  const mine = scope.plants.filter((p) => p.client_id === client.client_id);
+  const mw = mine.reduce((a, p) => a + (p.connected_load ?? 0), 0);
+  const groupOpt: GroupOption | null = groupHref && mine.length > 1
+    ? { href: groupHref, selected: !!group, capacity: mw ? `${inr(mw, mw % 1 ? 2 : 0)} MW` : '—' } : null;
   return (
     <>
       {denied ? <div className="ecv-notice ecv-notice--warning" role="status">The link was for a plant your account can’t see. Showing {plant.name} instead.</div> : null}
@@ -72,15 +80,15 @@ export function ScopeBar({ scope, client, plant, clientHref, plantHref, controls
         <div className="ecv-scope__top">
           <div className="ecv-scope__pick">
             <ClientSwitcher clients={clients} currentId={client.client_id} icons={icons.client} />
-            <PlantSwitcher plants={plants} selectedId={all?.selected ? 0 : plant.plant_id} icons={icons.plant} all={all} />
+            <PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} group={groupOpt} all={all} />
           </div>
           {controls ? <div className="ecv-scope__controls">{controls}</div> : null}
         </div>
         {below}
       </section>
       {/* the compact bar carries the plant switcher too, so the plant can be changed from anywhere on the page */}
-      <StickyBar title={<>{all?.selected ? 'All plants' : plant.name}<small>{client.alias_name || client.name}</small></>}
-        plant={<PlantSwitcher plants={plants} selectedId={all?.selected ? 0 : plant.plant_id} icons={icons.plant} all={all} />}>
+      <StickyBar title={<>{groupOpt?.selected || all?.selected ? 'All plants' : plant.name}<small>{client.alias_name || client.name}</small></>}
+        plant={<PlantSwitcher plants={plants} selectedId={plant.plant_id} icons={icons.plant} group={groupOpt} all={all} />}>
         {sticky ?? controls ?? below}
       </StickyBar>
     </>

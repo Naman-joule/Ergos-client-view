@@ -12,8 +12,8 @@ const inputs = {} as RealisedInputs;
 /** a savings result with only the fields the totals read */
 const sv = (p: Partial<RealisedSavings>): RealisedSavings => ({
   periods: [], settled: 0, baseKwh: 0, gridCostRs: null, edCostRs: null, fppaCostRs: null, finalGridCostRs: null,
-  intra: 0, solarKwh: 0, solarCostRs: 0, iexCostRs: 0, inter: 0, iexSettledKwh: 0, cssRs: 0, iexTotalRs: 0, savingsRs: null, ...p,
-});
+  intra: 0, solarKwh: 0, solarCostRs: 0, iexCostRs: 0, inter: 0, iexSettledKwh: 0, cssRs: 0, iexTotalRs: 0, savingsRs: null, setOffGridRs: null, notSetOffRs: null, ...p,
+} as RealisedSavings);
 
 /** a DISCOM bill reading with the net payable and ToD rows the consolidation reads */
 const bill = (net: number | null, tod: { tod: number; hours: string | null; consumption_kvah: number; billable_kvah: number; amount_rs: number }[]) =>

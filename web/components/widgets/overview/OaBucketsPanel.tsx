@@ -12,6 +12,7 @@ import { oaSeriesStep, type OaSeries } from '@/lib/oa-series';
 import type { OaCostsIn, OaSources } from '@/lib/oa-buckets';
 import type { OaBucketsData } from '@/lib/queries/settlement';
 import { OaBuckets } from './OaBuckets';
+import { OaBankingStrip } from './OaBankingStrip';
 import { OaDaySlider, dayLabel, dayPointsOf } from './OaDaySlider';
 
 const dayMon = (d: string) => {
@@ -148,8 +149,13 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
           {shown && shown.buckets.length
             ? <OaBuckets buckets={shown.buckets} total={shown.total} partial={shown.days.partial} source={shown.source} scale={monthScale} sources={sources} costs={costs}
               oaLabel={monthLabel(shown.oaMonth)} monthText={isStart ? `Start of ${monthLabel(current)}` : isMonth ? monthLabel(next) : dayLabel(day!)} back={back}
+              bankFrom={shown.banking?.fromMonth ? monthLabel(shown.banking.fromMonth) : null}
+              bankTo={shown.banking?.outKnown && sources?.solar !== false ? monthLabel(addMonths(shown.consumptionMonth, 1)) : null}
               timeline={<OaDaySlider points={points} index={index} onIndex={onSlider} />} />
             : <p className="eg-muted">{loading ? 'Loading…' : error ?? 'Nothing to show yet.'}</p>}
+          {shown && shown.buckets.length && sources?.solar !== false
+            ? <OaBankingStrip banking={shown.banking} month={shown.consumptionMonth} partial={shown.days.partial}
+              projected={isMonth || isFuture || !!shown.projected} unit={shown.source === 'bill' ? 'MVAh' : 'MWh'} /> : null}
         </div>
         {/* without buckets for a step (still loading, or no figures), the timeline still shows so it can be moved */}
         {shown && shown.buckets.length ? null : <OaDaySlider points={points} index={index} onIndex={onSlider} />}

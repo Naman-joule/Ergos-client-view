@@ -143,6 +143,11 @@ export interface RealisedSavings {
   iexTotalRs: number;
   /** final grid cost − solar cost − IEX cost incl. CSS, ₹; null without a grid cost */
   savingsRs: number | null;
+  /** the grid energy charge the DISCOM actually set off (its cap and window moves applied), ₹ before FPPA and ED, and
+   *  what the settled units would have been worth beyond it (gridCostRs − setOffGridRs). With a set-off, the FPPA, ED
+   *  and final grid cost are on the set-off; null without one (then every settled unit counts). */
+  setOffGridRs: number | null;
+  notSetOffRs: number | null;
 }
 
 /** Final grid cost per kWh: ToD rate + FPPA (FPPA % of it), then ED on both: ToD rate × (1 + FPPA) × (1 + ED). */
@@ -157,7 +162,11 @@ export function gridCharges(gridCostRs: number, fppaPct: number) {
   return { edCostRs, fppaCostRs, finalGridCostRs: gridCostRs + edCostRs + fppaCostRs };
 }
 
-export function realisedSavings({ periods, intra, inter = 0, iexCostRs, pf = POWER_FACTOR }: { periods: SavingsPeriodIn[]; intra: number; inter?: number; iexCostRs: number; pf?: number }): RealisedSavings {
+export function realisedSavings({ periods, intra, inter = 0, iexCostRs, pf = POWER_FACTOR, setOffGridRs = null }: {
+  periods: SavingsPeriodIn[]; intra: number; inter?: number; iexCostRs: number; pf?: number;
+  /** the grid energy charge the DISCOM set off for the month (lib/realised-bill.ts discomSetOff), ₹ */
+  setOffGridRs?: number | null;
+}): RealisedSavings {
   const rows: SavingsPeriod[] = periods.map((p) => {
     const settled = settle(p.total).settled;
     const baseKwh = (settled * 1000) / pf;
@@ -167,7 +176,13 @@ export function realisedSavings({ periods, intra, inter = 0, iexCostRs, pf = POW
   });
   const priced = rows.length > 0 && rows.every((r) => r.gridCostRs != null);
   const sum = (k: 'gridCostRs' | 'edCostRs' | 'fppaCostRs' | 'finalGridCostRs') => (priced ? rows.reduce((a, r) => a + r[k]!, 0) : null);
-  const finalGridCostRs = sum('finalGridCostRs');
+  const gridCostRs = sum('gridCostRs');
+  // what the DISCOM set off, at the periods' own FPPA (one % for the month in practice), then ED on both
+  const setOff = gridCostRs != null && setOffGridRs != null ? setOffGridRs : null;
+  const fppaShare = gridCostRs ? sum('fppaCostRs')! / gridCostRs : 0;
+  const offFppa = setOff == null ? null : setOff * fppaShare;
+  const offEd = setOff == null ? null : (setOff + offFppa!) * DUTY;
+  const finalGridCostRs = setOff == null ? sum('finalGridCostRs') : setOff + offFppa! + offEd!;
   const solarKwh = settle(intra).settled * 1000;
   const solarCostRs = solarKwh * SOLAR_RATE;
   // IEX units settled, as solar: UPSLDC's inter-state share (A) after STU and wheeling losses; CSS is charged on them
@@ -178,9 +193,10 @@ export function realisedSavings({ periods, intra, inter = 0, iexCostRs, pf = POW
     periods: rows,
     settled: rows.reduce((a, r) => a + r.settled, 0),
     baseKwh: rows.reduce((a, r) => a + r.baseKwh, 0),
-    gridCostRs: sum('gridCostRs'), edCostRs: sum('edCostRs'), fppaCostRs: sum('fppaCostRs'), finalGridCostRs,
+    gridCostRs, edCostRs: setOff == null ? sum('edCostRs') : offEd, fppaCostRs: setOff == null ? sum('fppaCostRs') : offFppa, finalGridCostRs,
     intra, solarKwh, solarCostRs, iexCostRs, inter, iexSettledKwh, cssRs, iexTotalRs,
     savingsRs: finalGridCostRs == null ? null : finalGridCostRs - solarCostRs - iexTotalRs,
+    setOffGridRs: setOff, notSetOffRs: setOff == null ? null : gridCostRs! - setOff,
   };
 }
 
@@ -237,7 +253,7 @@ export const FPPA_OVERRIDES: Readonly<Record<string, Readonly<Record<string, num
   // by the month the page calls the bill (the consumption month): e.g. '2026-08' prices the August 2026 bill
   'Uttar Pradesh': {
     '2026-02': -2.42, '2026-03': 2.14, '2026-04': -1.52, '2026-05': 10, '2026-06': -4.43,
-    '2026-07': -2.92, '2026-08': -7.93, '2026-09': -5.24, '2026-10': -9.17,
+    '2026-07': -2.92, '2026-08': -7.93, '2026-09': -5.24, '2026-10': -9.17, '2026-11': -3.32,
   },
 };
 

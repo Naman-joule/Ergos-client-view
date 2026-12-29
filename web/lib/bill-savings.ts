@@ -10,8 +10,10 @@
 //      UPSLDC's inter-state share (A) for it. Each day's trades are checked against the obligation report's
 //      "Total Trade" volume.
 //   3. Settlement, per bill slot. IEX and solar reaching the plant, kVAh = A (or B) × (1 − STU) × (1 − line loss) ÷ PF,
-//      the line loss and PF the bill's. OA carried in from the month before is set off first, then IEX, then solar
-//      (settleAgainst); what's left of the slot's consumption is billed from the grid (checked against the bill).
+//      the line loss and PF the bill's. Settled as the DISCOM does (lib/oa-buckets.ts billBuckets): each slot's OA is
+//      capped at its consumption in the OA month (the rest, "extra purchased", lapses), IEX is set off first, then
+//      solar, and a slot's leftover is credited to other slots of the month at the ToD rate ratio; what's left of the
+//      slot's consumption is billed from the grid (checked against the bill).
 //   4. Costs. Actual = the bill (without arrears and late payment surcharge) + IEX (obligation reports + CSS on the
 //      IEX units settled) + solar: generation B × ₹3.39, STU transmission ₹0.3075/kWh on B, and wheeling ₹0.9318/kWh
 //      on B × (1 − STU loss), both after the 50% solar waiver (IEX pays neither here; A65 savings working, Annexure 1).
@@ -21,6 +23,7 @@
 //      due-date rebate on the same. Savings = all-grid − actual.
 
 import { CSS_RATE, STU_LOSS, periodBlocks, settleAgainst } from './settled.ts';
+import { billBuckets } from './oa-buckets.ts';
 
 /** Solar generation price, ₹/kWh generated (UPSLDC's intra-state share B is the generation scheduled to the plant) */
 export const SOLAR_GEN_RATE = 3.39;
@@ -37,6 +40,8 @@ export interface BillTodIn {
   oa_periphery_kwh: number | null;
   available_kvah: number | null;
   extra_prev_kvah: number | null;
+  /** the slot's consumption in the OA month: the cap on its OA (older readings may not have it) */
+  prev_kvah?: number | null;
   adjusted_kvah: number | null;
   billable_kvah: number | null;
   slab_pct: number | null;
@@ -110,6 +115,9 @@ export interface BillSlot {
   iexKvah: number; solarKvah: number; carriedKvah: number;
   iexUsedKvah: number; solarUsedKvah: number; carriedUsedKvah: number;
   excessIexKvah: number; excessSolarKvah: number;
+  /** OA over the slot's OA-month consumption (lapsed), and leftover credited to (out) or from (in) other slots: in
+   *  is already in iexUsedKvah / solarUsedKvah, as the source it came from */
+  overCapKvah: number; movedOutKvah: number; movedInKvah: number;
   /** what's left for the grid: ours, and the bill's billable units */
   gridKvah: number; billGridKvah: number; gridOk: boolean;
   slabPct: number | null; rate: number | null;
@@ -207,6 +215,10 @@ export function billSavings({ header, tod, upsldc, blocks, days, iexCostRs, stu 
   const solarStuRs = solarGenKwh * SOLAR_STU_RATE * SOLAR_CHARGE_SHARE;
   const solarCostRs = solarGenRs + solarWheelingRs + solarStuRs;
 
+  // the DISCOM's settlement: cap, IEX then solar, leftovers credited to other slots (lib/oa-buckets.ts)
+  const settled = new Map(billBuckets({ tod: slotsIn, rows: upsldc, lineLossPct: header.line_loss_pct, pf, stu })
+    .buckets.filter((b) => b.tod !== 0).map((b) => [b.tod, b]));
+
   const slots: BillSlot[] = slotsIn.map((t) => {
     const rows = upsldc.filter((_, i) => periods[i]!.tod === t.tod);
     const a = rows.reduce((s, r) => s + n(r.inter_state_schedule_mwh), 0);
@@ -214,11 +226,13 @@ export function billSavings({ header, tod, upsldc, blocks, days, iexCostRs, stu 
     const c = rows.reduce((s, r) => s + (r.total_share_mwh ?? n(r.inter_state_schedule_mwh) + n(r.intra_state_share_mwh)), 0);
     const upsldcPeripheryKwh = rows.some((r) => r.total_share_after_losses_mwh != null)
       ? rows.reduce((s, r) => s + (r.total_share_after_losses_mwh ?? 0), 0) * 1000 : c * 1000 * (1 - stu);
-    const consumptionKvah = n(t.consumption_kvah), carriedKvah = n(t.extra_prev_kvah);
+    const consumptionKvah = n(t.consumption_kvah);
     const iexKvah = toKvah(a), solarKvah = toKvah(b);
-    // carried-in OA is set off first, then IEX, then solar
-    const carriedUsedKvah = Math.min(carriedKvah, consumptionKvah);
-    const s = settleAgainst(iexKvah, solarKvah, consumptionKvah - carriedUsedKvah);
+    const bk = settled.get(t.tod);
+    const s = bk
+      ? { iexUsedKwh: bk.iexUsedKwh + bk.movedInIexKwh, solarUsedKwh: bk.solarUsedKwh + bk.bankUsedKwh + bk.movedInSolarKwh,
+          excessIexKwh: bk.iexLeftKwh, excessSolarKwh: bk.solarLeftKwh + bk.bankLeftKwh, gridKwh: bk.gridKwh }
+      : settleAgainst(iexKvah, solarKvah, consumptionKvah);
     const billGridKvah = n(t.billable_kvah);
     const rate = t.rate;
     const landed = rate == null ? null : rate * (1 + fppa) * (1 + ed);
@@ -228,8 +242,10 @@ export function billSavings({ header, tod, upsldc, blocks, days, iexCostRs, stu 
       tod: t.tod, hours: t.hours, label: `TOD-${t.tod}${t.hours ? ` (${t.hours})` : ''}`, periods: rows.map((r) => r.time_period),
       consumptionKvah, aKwh: a * 1000, bKwh: b * 1000, billPeripheryKwh: n(t.oa_periphery_kwh), upsldcPeripheryKwh,
       peripheryOk: agrees(upsldcPeripheryKwh, n(t.oa_periphery_kwh)),
-      iexKvah, solarKvah, carriedKvah, carriedUsedKvah,
+      // nothing is carried in: what the bill calls extra purchased is OA over the cap, and lapses
+      iexKvah, solarKvah, carriedKvah: 0, carriedUsedKvah: 0,
       iexUsedKvah: s.iexUsedKwh, solarUsedKvah: s.solarUsedKwh, excessIexKvah: s.excessIexKwh, excessSolarKvah: s.excessSolarKwh,
+      overCapKvah: bk?.overCapKwh ?? 0, movedOutKvah: bk?.movedOutKwh ?? 0, movedInKvah: bk?.movedInKwh ?? 0,
       gridKvah: s.gridKwh, billGridKvah, gridOk: agrees(s.gridKwh, billGridKvah),
       slabPct: t.slab_pct, rate,
       gridRs: billGridKvah * n(rate), allGridRs: consumptionKvah * n(rate),

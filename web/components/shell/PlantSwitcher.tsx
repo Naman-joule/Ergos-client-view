@@ -17,24 +17,35 @@ export interface PlantOption {
 }
 
 type Icons = Record<'factory' | 'pin' | 'check' | 'bolt' | 'search' | 'chevron', string>;
-const Ico = ({ svg }: { svg: string }) => <span className="ecv-ico" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 
-/** The "All plants" entry, first in the list: the client's plants together. Selected when `selected`. */
+/** The client's whole group, offered first in the list (the Overview only): its link, and whether it is shown now. */
+export interface GroupOption { href: string; selected: boolean; capacity: string }
+
+/** The client's plants together, offered first on the Savings & bill page: its link, how many plants, and whether it is shown now. */
 export interface AllPlants { href: string; count: number; selected: boolean }
+
+/** The id the group takes in the switcher's lists: no plant has it. */
+const GROUP_ID = -1;
+const Ico = ({ svg }: { svg: string }) => <span className="ecv-ico" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 
 /**
  * Plant switcher: shows only the selected plant (one row, whatever the plant count). Opening it gives
  * a searchable list grouped by state, with state filters once there are several states; arrow keys and
  * Enter work throughout.
  */
-export function PlantSwitcher({ plants, selectedId, icons, all }: { plants: PlantOption[]; selectedId: number; icons: Icons; all?: AllPlants }) {
+export function PlantSwitcher({ plants, selectedId, icons, group, all }: { plants: PlantOption[]; selectedId: number; icons: Icons; group?: GroupOption | null; all?: AllPlants }) {
   const router = useRouter();
   const collator = useMemo(() => new Intl.Collator('en-IN', { numeric: true, sensitivity: 'base' }), []);
   const sorted = useMemo(() => [...plants].sort((a, b) => collator.compare(a.name, b.name)), [plants, collator]);
+  // the one consolidated entry this page offers: the Overview's group, or the Savings & bill page's all plants
+  const groupOpt: PlantOption | null = plants.length > 1 && (group || all) ? {
+    id: GROUP_ID, name: 'All plants', location: group ? 'Group' : 'Consolidated', capacity: group?.capacity ?? '',
+    voltage: `${plants.length} plants`, state: '', autoTrading: false, href: (group ?? all)!.href,
+  } : null;
+  const onGroup = !!groupOpt && (!!group?.selected || !!all?.selected);
+  const selId = onGroup ? GROUP_ID : selectedId;
   const index = Math.max(0, sorted.findIndex((p) => p.id === selectedId));
-  // the "All plants" entry uses id 0 (no plant has it), so the selection and keyboard work on it like a plant
-  const allOpt: PlantOption | null = all ? { id: 0, name: 'All plants', location: 'Consolidated', capacity: '', voltage: '', state: '', autoTrading: false, href: all.href } : null;
-  const current = all?.selected && allOpt ? allOpt : sorted[index]!;
+  const current = onGroup ? groupOpt! : sorted[index]!;
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -63,15 +74,17 @@ export function PlantSwitcher({ plants, selectedId, icons, all }: { plants: Plan
     if (inView.size < 2) return [{ state: null as string | null, items: filtered }];
     return states.map(([s]) => ({ state: s as string | null, items: filtered.filter((p) => p.state === s) })).filter((g) => g.items.length);
   }, [filtered, states]);
-  // "All plants" is listed first while nothing is typed or filtered
-  const showAll = !!allOpt && !query.trim() && !state;
-  const flat = useMemo(() => [...(showAll && allOpt ? [allOpt] : []), ...groups.flatMap((g) => g.items)], [groups, showAll, allOpt]);
+  // the group comes first, while the list isn't narrowed by a search or a state
+  const showGroup = !!groupOpt && !query.trim() && !state;
+  const flat = useMemo(() => [...(showGroup ? [groupOpt!] : []), ...groups.flatMap((g) => g.items)],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groups, showGroup, groupOpt?.href]);
 
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener('mousedown', close);
-    setActive(Math.max(0, flat.findIndex((p) => p.id === selectedId)));
+    setActive(Math.max(0, flat.findIndex((p) => p.id === selId)));
     requestAnimationFrame(() => {
       search.current?.focus();
       list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -91,12 +104,10 @@ export function PlantSwitcher({ plants, selectedId, icons, all }: { plants: Plan
           onClick={() => setOpen((o) => !o)} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); } }}>
           <span className="eg-plant__icon ecv-plantsw__icon"><Ico svg={icons.factory} /></span>
           <span className="ecv-client-text">
-            <span className="eg-overline ecv-client-label">{all?.selected ? 'Plants · consolidated' : <>Plant{sorted.length > 1 ? ` · ${index + 1} of ${sorted.length}` : ''}</>}</span>
+            <span className="eg-overline ecv-client-label">{onGroup ? (group ? `Group · ${sorted.length} plants` : 'Plants · consolidated') : `Plant${sorted.length > 1 ? ` · ${index + 1} of ${sorted.length}` : ''}`}</span>
             <span className="eg-account__name" title={current.name}>{current.name}</span>
             <span className="eg-account__meta ecv-plantsw__meta">
-              {all?.selected ? `${all.count} plant${all.count === 1 ? '' : 's'} together` : <>
-                {current.capacity} · {current.voltage} · {current.location}{current.autoTrading ? <> · <span title="Auto trading: Joulewise places this plant’s IEX bids every day"><span className="eg-dot eg-dot--live" /> Auto trading</span></> : null}
-              </>}
+              {onGroup ? (group ? <>{current.capacity} · every plant added together</> : <>{all!.count} plant{all!.count === 1 ? '' : 's'} together</>) : <>{current.capacity} · {current.voltage} · {current.location}</>}{current.autoTrading ? <> · <span title="Auto trading: Joulewise places this plant’s IEX bids every day"><span className="eg-dot eg-dot--live" /> Auto trading</span></> : null}
             </span>
           </span>
           <span className="ecv-chev" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons.chevron }} />
@@ -125,18 +136,19 @@ export function PlantSwitcher({ plants, selectedId, icons, all }: { plants: Plan
             </div>
           ) : null}
           <ul className="ecv-options ecv-options--plants" role="listbox" id={listId} aria-label="Plants" ref={list}>
-            {showAll && allOpt && all ? (
+            {showGroup ? (
               <li role="presentation">
                 <ul role="presentation" className="ecv-options__items">
-                  <li role="option" aria-selected={all.selected}>
-                    <Link href={all.href} className={'ecv-option ecv-option--plant' + (flat[active] === allOpt ? ' is-active' : '')}
+                  <li role="option" aria-selected={onGroup}>
+                    <Link href={groupOpt!.href} className={'ecv-option ecv-option--plant' + (active === 0 ? ' is-active' : '')}
                       onMouseEnter={() => setActive(0)} onClick={() => setOpen(false)}>
                       <span className="eg-plant__icon ecv-option__icon"><Ico svg={icons.factory} /></span>
                       <span className="ecv-option__text">
                         <b>All plants</b>
-                        <small>{all.count} plant{all.count === 1 ? '' : 's'}, one consolidated view</small>
+                        <small>{group ? `The group · ${sorted.length} plants added together` : `${sorted.length} plants, one consolidated view`}</small>
                       </span>
-                      <span className="ecv-option__check" aria-hidden="true">{all.selected ? <Ico svg={icons.check} /> : null}</span>
+                      {group ? <span className="ecv-option__cap"><Ico svg={icons.bolt} />{groupOpt!.capacity}<small>{sorted.length} plants</small></span> : null}
+                      <span className="ecv-option__check" aria-hidden="true">{onGroup ? <Ico svg={icons.check} /> : null}</span>
                     </Link>
                   </li>
                 </ul>
@@ -148,7 +160,7 @@ export function PlantSwitcher({ plants, selectedId, icons, all }: { plants: Plan
                 <ul role="presentation" className="ecv-options__items">
                   {g.items.map((p) => {
                     const i = flat.indexOf(p);
-                    const on = p.id === selectedId;
+                    const on = !onGroup && p.id === selectedId;
                     return (
                       <li key={p.id} role="option" aria-selected={on}>
                         <Link href={p.href} className={'ecv-option ecv-option--plant' + (i === active ? ' is-active' : '')}

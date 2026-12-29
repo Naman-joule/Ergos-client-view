@@ -42,10 +42,10 @@ function basisOf(x: BillSlot, col: Col, estimated = false): Basis {
         title,
         formula: estimated
           ? 'Estimated slot consumption from metered (or projected) demand ÷ power factor.'
-          : 'The consumption metered for this ToD slot, from the bill, plus the open access carried in from the month before (set off first).',
+          : 'The consumption metered for this ToD slot, from the bill. Open access beyond the slot’s consumption in the open access month (the bill’s extra purchased) lapses.',
         inputs: estimated
           ? [['Estimated consumption', k(x.consumptionKvah)]]
-          : [['Consumption', k(x.consumptionKvah)], ['Carried in', k(x.carriedKvah)], ['Carried in used', k(x.carriedUsedKvah)]],
+          : [['Consumption', k(x.consumptionKvah)], ['Lapsed: over the open access month’s use', k(x.overCapKvah)]],
       };
     case 'periphery':
       return {
@@ -62,11 +62,11 @@ function basisOf(x: BillSlot, col: Col, estimated = false): Basis {
         title,
         formula: estimated
           ? 'Estimated grid units: consumption − IEX used − solar used.'
-          : 'Billable units from the bill. Ours is what the open access leaves: consumption − carried in used − IEX used − solar used.',
+          : 'Billable units from the bill. Ours is what the open access leaves: consumption − IEX used − solar used (each including what other slots credited here at the ToD rate ratio).',
         inputs: estimated
           ? [['Estimated grid', k(x.gridKvah)], ['Consumption', k(x.consumptionKvah)], ['IEX used', k(x.iexUsedKvah)], ['Solar used', k(x.solarUsedKvah)]]
           : [['Billable, bill', k(x.billGridKvah)], ['Ours', k(x.gridKvah)], ['Consumption', k(x.consumptionKvah)],
-          ['Carried in used', k(x.carriedUsedKvah)], ['IEX used', k(x.iexUsedKvah)], ['Solar used', k(x.solarUsedKvah)]],
+          ['IEX used', k(x.iexUsedKvah)], ['Solar used', k(x.solarUsedKvah)], ['Of these, credited from other slots', k(x.movedInKvah)]],
       };
     case 'grid_rate':
       return {
@@ -75,8 +75,8 @@ function basisOf(x: BillSlot, col: Col, estimated = false): Basis {
       };
     case 'solar_kvah':
       return {
-        title, formula: 'Solar reaching the plant, settled against this slot’s consumption after the carried-in and IEX. Excess is solar this slot couldn’t use.',
-        inputs: [['Reaching the plant', k(x.solarKvah)], ['Used', k(x.solarUsedKvah)], ['Excess', k(x.excessSolarKvah)]]
+        title, formula: 'Solar reaching the plant, settled against this slot’s consumption after IEX. What this slot couldn’t use is credited to other slots that drew on the grid, value for value at the ToD rates; the rest is excess.',
+        inputs: [['Reaching the plant', k(x.solarKvah)], ['Used', k(x.solarUsedKvah)], ['Credited to other slots', k(x.movedOutKvah)], ['Excess', k(x.excessSolarKvah)]]
       };
     case 'solar_rate':
       return {
@@ -85,7 +85,7 @@ function basisOf(x: BillSlot, col: Col, estimated = false): Basis {
       };
     case 'iex_kvah':
       return {
-        title, formula: 'IEX reaching the plant, settled against this slot’s consumption after the carried-in. Excess is IEX this slot couldn’t use.',
+        title, formula: 'IEX reaching the plant, settled first against this slot’s consumption. Excess is IEX no slot could use.',
         inputs: [['Reaching the plant', k(x.iexKvah)], ['Used', k(x.iexUsedKvah)], ['Excess', k(x.excessIexKvah)]]
       };
     case 'iex_rate':
@@ -168,11 +168,11 @@ export function SlotTable({ slots, estimated = false }: { slots: BillSlot[]; est
             {slots.map((x) => (
               <tr key={x.tod}>
                 <td className="nowrap">{x.label}<small className="ecv-sub">UPSLDC {x.periods.join(', ') || '—'}</small></td>
-                <td className="num">{val(x, 'consumption', units(x.consumptionKvah))}{x.carriedKvah ? <small className="ecv-sub">{units(x.carriedKvah)} carried in</small> : null}</td>
+                <td className="num">{val(x, 'consumption', units(x.consumptionKvah))}{x.overCapKvah > 0.5 ? <small className="ecv-sub">{units(x.overCapKvah)} over the OA month’s use, lapsed</small> : null}</td>
                 <td className="num">{val(x, 'periphery', units(x.billPeripheryKwh, 1))}{!estimated ? <small className="ecv-sub">UPSLDC {units(x.upsldcPeripheryKwh, 1)} <Agree ok={x.peripheryOk} ours={x.upsldcPeripheryKwh} theirs={x.billPeripheryKwh} unit="kWh" /></small> : null}</td>
                 <td className="num">{val(x, 'grid_kvah', units(x.billGridKvah))}{!estimated ? <small className="ecv-sub">ours {units(x.gridKvah)} <Agree ok={x.gridOk} ours={x.gridKvah} theirs={x.billGridKvah} unit="kVAh" /></small> : null}</td>
                 <td className="num">{val(x, 'grid_rate', rate2(x.rate))}{x.slabPct ? <small className="ecv-sub">{signed(x.slabPct)}% ToD</small> : null}</td>
-                <td className="num">{val(x, 'solar_kvah', units(x.solarUsedKvah))}{x.excessSolarKvah > 0.5 ? <small className="ecv-sub"><Chip tone="warning">{units(x.excessSolarKvah)} excess</Chip></small> : null}</td>
+                <td className="num">{val(x, 'solar_kvah', units(x.solarUsedKvah))}{x.movedOutKvah > 0.5 ? <small className="ecv-sub">{units(x.movedOutKvah)} to other slots</small> : null}{x.excessSolarKvah > 0.5 ? <small className="ecv-sub"><Chip tone="warning">{units(x.excessSolarKvah)} excess</Chip></small> : null}</td>
                 <td className="num">{val(x, 'solar_rate', perKvah(x.solarRs, x.solarKvah))}</td>
                 <td className="num">{val(x, 'iex_kvah', units(x.iexUsedKvah))}{x.excessIexKvah > 0.5 ? <small className="ecv-sub"><Chip tone="warning">{units(x.excessIexKvah)} excess</Chip></small> : null}</td>
                 <td className="num">{val(x, 'iex_rate', perKvah(x.iexRs, x.iexKvah))}</td>

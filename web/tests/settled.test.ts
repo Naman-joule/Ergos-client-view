@@ -130,7 +130,8 @@ test('FPPA overrides apply to every plant in their state, for that month only', 
   assert.equal(fppaOverride('Uttar Pradesh', '2026-08'), -7.93);
   assert.equal(fppaOverride('Uttar Pradesh', '2026-05'), 10);
   assert.equal(fppaOverride('Uttar Pradesh', '2026-02'), -2.42);
-  assert.equal(fppaOverride('Uttar Pradesh', '2026-11'), null);
+  assert.equal(fppaOverride('Uttar Pradesh', '2026-11'), -3.32);
+  assert.equal(fppaOverride('Uttar Pradesh', '2026-12'), null);
   assert.equal(fppaOverride('Assam', '2026-09'), null);
   assert.equal(fppaOverride(null, '2026-09'), null);
 });
@@ -266,4 +267,16 @@ test('netMeteredSlot: banking stays as drawn; the rest nets against what is left
   const n = netMeteredSlot({ demandKwh: 100, iexKwh: 40, solarKwh: 30, bankKwh: 20, blockGridKwh: 15 });
   close(n.gridKwh, 10);
   close(n.offsetKwh, 5);
+});
+
+test('realised savings price only what the DISCOM set off: FPPA and ED on the set-off', () => {
+  const periods = [{ label: '05 hrs to 11 hrs', total: 1, todRate: 10, fppaPct: -3.32 }];
+  const all = realisedSavings({ periods, intra: 0, iexCostRs: 0, pf: 1 });
+  const s = realisedSavings({ periods, intra: 0, iexCostRs: 0, pf: 1, setOffGridRs: 6000 });
+  const settledRs = all.gridCostRs!;
+  assert.equal(s.gridCostRs, settledRs);
+  assert.ok(Math.abs(s.notSetOffRs! - (settledRs - 6000)) < 1e-6);
+  assert.ok(Math.abs(s.fppaCostRs! - 6000 * -0.0332) < 1e-6);
+  assert.ok(Math.abs(s.finalGridCostRs! - 6000 * (1 - 0.0332) * 1.075) < 1e-6);
+  assert.equal(all.setOffGridRs, null);
 });

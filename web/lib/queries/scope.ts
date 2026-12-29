@@ -13,6 +13,9 @@ export interface Selection {
   all?: boolean;
   /** a plant or client was asked for in the URL that this user can't see; the selection fell back */
   denied?: boolean;
+  /** all the client's plants at once (?plant=all): only the Overview shows the group; other pages show `plant`, the
+   *  client's first, as they do when no plant is asked for */
+  group?: boolean;
 }
 
 /** Clients and consumer plants this user can see. No user filter here: RLS does it.
@@ -51,7 +54,7 @@ export function resolveSelection(scope: Scope, params: { client?: unknown; plant
     const asked = cid ? scope.clients.find((c) => c.client_id === cid) : undefined;
     const client = asked ?? scope.clients.find((c) => scope.plants.some((p) => p.client_id === c.client_id));
     const plants = client ? scope.plants.filter((p) => p.client_id === client.client_id) : [];
-    if (client && plants.length) return { client, plant: plants[0]!, plants, all: true, denied: !!cid && !asked };
+    if (client && plants.length) return { client, plant: plants[0]!, plants, all: true, group: true, denied: !!cid && !asked };
   }
   const asked = toId(params.plant) || toId(params.client);
   const pick = (pr: { client?: unknown; plant?: unknown }) => {
@@ -64,14 +67,23 @@ export function resolveSelection(scope: Scope, params: { client?: unknown; plant
     }
     return plant && client ? { plant, client } : null;
   };
-  let hit = pick(params);
+  // ?plant=all: the client's whole group (its first plant stands in as `plant`)
+  const groupOf = (pr: { client?: unknown; plant?: unknown }) => {
+    const all = (Array.isArray(pr.plant) ? pr.plant[0] : pr.plant) === 'all';
+    const client = all ? scope.clients.find((c) => c.client_id === toId(pr.client)) : undefined;
+    const plant = client ? scope.plants.find((p) => p.client_id === client.client_id) : undefined;
+    return plant && client ? { plant, client, group: true } : null;
+  };
+  const askedGroup = groupOf(params);
+  if (askedGroup) return { ...askedGroup, all: true, plants: scope.plants.filter((p) => p.client_id === askedGroup.client.client_id) };
+  let hit: { plant: PlantRow; client: ClientRow; group?: boolean } | null = pick(params);
   const denied = !!asked && !hit;
-  if (!hit && !asked && remembered) hit = pick(remembered);
+  if (!hit && !asked && remembered) hit = groupOf(remembered) ?? pick(remembered);
   if (!hit) {
     const client = scope.clients[0];
     const plant = client ? scope.plants.find((p) => p.client_id === client.client_id) : undefined;
     hit = plant && client ? { plant, client } : null;
   }
   if (!hit) return null;
-  return { ...hit, plants: scope.plants.filter((p) => p.client_id === hit!.client.client_id), denied };
+  return { ...hit, all: hit.group, plants: scope.plants.filter((p) => p.client_id === hit!.client.client_id), denied };
 }

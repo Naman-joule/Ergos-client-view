@@ -7,12 +7,13 @@ import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
 import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
-import { loadRealisedInputs } from '@/lib/queries/realised';
+import { loadRealised as loadRealisedInputs } from '@/lib/queries/settlement';
 import { loadBillMonth } from '@/lib/queries/savings';
 import {
   loadOaBuckets, loadSettlement, plantOaSources, type OaBucketsData,
 } from '@/lib/queries/settlement';
 import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
+import { GroupOverview } from '@/components/widgets/overview/GroupOverview';
 import { oaCostsIn } from '@/lib/oa-buckets';
 import { iexLandedByBlock } from '@/lib/queries/exchange';
 import { billSavings } from '@/lib/realised-bill';
@@ -30,6 +31,7 @@ import { Folder, Sheet } from '@/components/ui/Folder';
 import { MonthChain, billChainSteps } from '@/components/widgets/savings/MonthChain';
 import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
+import { meterFault } from '@/lib/meter-faults';
 import { Track } from '@/components/ui/Track';
 
 export const dynamic = 'force-dynamic';
@@ -69,6 +71,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     const sel = resolveSelection(scope, { client: sp.client, plant: sp.plant }, await rememberedScope());
     const lag = await syncLagMinutes(q);
     if (!sel) return { scope, sel: null, lag } as const;
+    // the whole group (?plant=all): its figures load in their own reads, plant by plant (GroupOverview)
+    if (sel.group && sel.plants.length > 1) return { scope, sel, lag, group: true } as const;
     const plantId = sel.plant.plant_id;
     // the bills history streams in after the page (see below), in its own read
     const [dataTo, latestAccount, now] = await Promise.all([
@@ -139,6 +143,25 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Shell>
     );
   }
+  if ('group' in view && canEnergy) {
+    const gsel = view.sel;
+    const groupMonths = [next, ...monthChoices(today)];
+    const groupList = groupMonths.includes(selectedMonth) ? groupMonths : [...groupMonths, selectedMonth];
+    return (
+      <Shell user={user} page="overview" title={['Group', 'overview']} liveBlock={currentBlock()} syncLag={view.lag} themeMode="light">
+        <ScopeBar scope={view.scope} client={gsel.client} plant={gsel.plant} denied={gsel.denied} group
+          groupHref={href('/', { client: gsel.client.client_id, plant: 'all', month: keepMonth })}
+          clientHref={(c) => href('/', { client: c.client_id, month: keepMonth })}
+          plantHref={(p) => href('/', { client: gsel.client.client_id, plant: p.plant_id, month: keepMonth })}
+          controls={<MonthPicker month={selectedMonth} options={groupList.map((m) => ({
+            month: m, label: monthLabel(m), href: href('/', { client: gsel.client.client_id, plant: 'all', month: m }),
+          }))} />} />
+        {/* not streamed: harmony.js would shape a streamed folder before React hydrates it */}
+        <GroupOverview userId={user.id} clientId={gsel.client.client_id} plants={gsel.plants} month={selectedMonth} today={today} />
+      </Shell>
+    );
+  }
+  if ('group' in view) redirect(href('/', { client: view.sel.client.client_id, plant: view.sel.plant.plant_id, month: keepMonth }));
   const { sel, now, saved, projSaved, dataTo, nowBuckets, oaSrc, iexRate, iexByBlock } = view;
   const base = { client: sel.client.client_id, plant: sel.plant.plant_id };
   const billLabel = monthLabel(selectedMonth);
@@ -154,14 +177,27 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   // to the bucket card: consumption − OA used = grid, and OA delivered − OA used = what the buckets still hold
   const bt = nowBuckets?.total;
   const hasProjDemand = isNext && Boolean(bt && nowBuckets?.projected);
-  const iexUsedKwh = bt?.iexUsedKwh ?? t?.iexUsedKwh ?? 0;
-  const solarUsedKwh = bt?.solarUsedKwh ?? t?.solarUsedKwh ?? 0;
-  const oaUsedKwh = iexUsedKwh + solarUsedKwh;
+  // surplus credited between windows counts as the IEX or solar it is (lib/oa-buckets.ts)
+  const iexUsedKwh = bt ? bt.iexUsedKwh + bt.movedInIexKwh : t?.iexUsedKwh ?? 0;
+  const solarUsedKwh = bt ? bt.solarUsedKwh + bt.movedInSolarKwh : t?.solarUsedKwh ?? 0;
+  // solar banked in from the month before and used (lib/oa-banking.ts): part of the OA used
+  const bankUsedKwh = bt?.bankUsedKwh ?? 0;
+  const oaUsedKwh = iexUsedKwh + bankUsedKwh + solarUsedKwh;
+  const bankedNote = bankUsedKwh > EPS ? ` · banked ${mwh(bankUsedKwh)}` : '';
+  // this month's surplus solar, and what it banks into the next month after the 8% loss
+  // a plant whose meter reads wrong (lib/meter-faults.ts): a finished month's tiles come from its read DISCOM bill, in
+  // MVAh as the bill and the buckets count it
+  const fault = meterFault(sel.plant.plant_id, selectedMonth);
+  const fromBill = !isNext && !!fault && nowBuckets?.source === 'bill' && !!bt;
+  const unit = fromBill ? 'MVAh' : 'MWh';
+  const excessSolarNote = (kwh: number) => `Excess solar ${mwh(kwh)} ${unit}${bt && bt.bankOutKwh > EPS && nowBuckets?.banking?.outKnown ? ` → banked ${mwh(bt.bankOutKwh)}` : ''}`;
   const gridKwh = bt?.gridKwh ?? t?.gridKwh ?? 0;
   const excessIexKwh = bt?.iexLeftKwh ?? t?.excessIexKwh ?? 0;
   const excessSolarKwh = bt?.solarLeftKwh ?? t?.excessSolarKwh ?? 0;
   const excessIexRs = iexRate != null ? excessIexKwh * iexRate : null;
   const lastOa = addMonths(selectedMonth, -1);
+  // OA over a window's OA-month consumption: the bill's extra purchased, not adjusted (lib/oa-buckets.ts)
+  const overCapNote = bt && bt.overCapKwh > EPS ? `Over ${monthLabel(lastOa)} use ${mwh(bt.overCapKwh)} lapsed` : undefined;
 
   const choices = [next, ...monthChoices(today)];
   const monthList = choices.includes(selectedMonth) ? choices : [...choices, selectedMonth];
@@ -172,6 +208,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   }));
   const scopeBar = (
     <ScopeBar scope={view.scope} client={sel.client} plant={sel.plant} denied={sel.denied}
+      groupHref={canEnergy ? href('/', { client: sel.client.client_id, plant: 'all', month: keepMonth }) : undefined}
       clientHref={(c) => href('/', { client: c.client_id, month: keepMonth })}
       plantHref={(p) => href('/', { client: sel.client.client_id, plant: p.plant_id, month: keepMonth })}
       controls={<MonthPicker month={selectedMonth} options={monthOptions} />} />
@@ -228,27 +265,31 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             <StatTile series="demand"
               label={isNext ? 'Projected consumption' : isCurrent ? 'Consumption so far' : 'Consumption'}
               icon="gauge"
-              date={isNext ? `${billLabel} · ${nowBuckets?.projected ? `${nowBuckets.projected.basisDays}-day avg` : 'no meter data yet'}` : `${billLabel} · ${daysNote}`}
-              value={isNext ? (hasProjDemand && bt ? mwh(bt.demandKwh) : '—') : (t && !noMeter ? mwh(t.demandKwh) : '—')}
-              unit="MWh" />
+              date={isNext ? `${billLabel} · ${nowBuckets?.projected ? `${nowBuckets.projected.basisDays}-day avg` : 'no meter data yet'}`
+                : fromBill ? `${billLabel} · DISCOM bill${nowBuckets?.bill?.no ? ` ${nowBuckets.bill.no}` : ''}` : `${billLabel} · ${daysNote}`}
+              value={isNext ? (hasProjDemand && bt ? mwh(bt.demandKwh) : '—') : fromBill ? mwh(bt!.demandKwh + bt!.carriedKwh) : (t && !noMeter ? mwh(t.demandKwh) : '—')}
+              unit={unit}
+              foot={fromBill && t && !noMeter ? `Meter ${mwh(t.demandKwh)} MWh: reads low` : undefined}
+              footChip={fault && !isNext ? <Chip tone="warning" title={`${fault.note}. A finished month with a read DISCOM bill is taken from the bill.`}>Meter fault</Chip> : undefined} />
             <StatTile series="iex"
               label={isNext ? (hasProjDemand ? 'OA used (projected)' : 'OA forecast') : (noMeter ? 'OA delivered' : isCurrent ? 'OA used so far' : 'OA used')}
               icon="exchange"
               date={isNext
-                ? (!nowBuckets || !bt ? `${monthLabel(lastOa)} forecast` : hasProjDemand ? `of ${mwh(bt.deliveredKwh)} MWh forecast for ${monthLabel(lastOa)}` : `${monthLabel(lastOa)} day-ahead forecast`)
+                ? (!nowBuckets || !bt ? `${monthLabel(lastOa)} forecast` : hasProjDemand ? `of ${mwh(bt.deliveredKwh - bt.bankKwh)} MWh forecast for ${monthLabel(lastOa)}${bt.bankKwh > EPS ? ` + ${mwh(bt.bankKwh)} banked` : ''}` : `${monthLabel(lastOa)} day-ahead forecast`)
+                : fromBill ? `of ${mwh(bt!.deliveredKwh - bt!.bankKwh)} MVAh delivered for ${monthLabel(lastOa)}${bt!.bankKwh > EPS ? ` + ${mwh(bt!.bankKwh)} banked` : ''}`
                 : (!now || !t ? `${monthLabel(lastOa)} OA` : noMeter ? `${monthLabel(now.oaMonth)} IEX and solar` : `of ${mwh(t.settledKwh)} MWh delivered for ${monthLabel(now.oaMonth)}`)}
-              value={isNext ? (bt ? mwh(hasProjDemand ? oaUsedKwh : bt.deliveredKwh) : '—') : (t ? mwh(noMeter ? t.settledKwh : oaUsedKwh) : '—')}
-              unit="MWh"
+              value={isNext ? (bt ? mwh(hasProjDemand ? oaUsedKwh : bt.iexKwh + bt.solarKwh) : '—') : fromBill ? mwh(oaUsedKwh) : (t ? mwh(noMeter ? t.settledKwh : oaUsedKwh) : '—')}
+              unit={unit}
               foot={isNext
-                ? (bt ? `IEX ${mwh(hasProjDemand ? iexUsedKwh : bt.iexKwh)} · solar ${mwh(hasProjDemand ? solarUsedKwh : bt.solarKwh)}` : 'No forecast data yet')
-                : (t ? `IEX ${mwh(noMeter ? t.iexKwh : iexUsedKwh)} · solar ${mwh(noMeter ? t.solarKwh : solarUsedKwh)}` : 'Account not loaded yet')} />
+                ? (bt ? `IEX ${mwh(hasProjDemand ? iexUsedKwh : bt.iexKwh)} · solar ${mwh(hasProjDemand ? solarUsedKwh : bt.solarKwh)}${hasProjDemand ? bankedNote : ''}` : 'No forecast data yet')
+                : (t ? `IEX ${mwh(noMeter ? t.iexKwh : iexUsedKwh)} · solar ${mwh(noMeter ? t.solarKwh : solarUsedKwh)}${noMeter ? '' : bankedNote}` : 'Account not loaded yet')} />
             <StatTile series="grid" label="Grid after settlement" icon="tower" date={isNext ? 'Projected from DISCOM' : 'Drawn from the DISCOM'}
-              value={isNext ? (hasProjDemand && bt ? mwh(gridKwh) : '—') : (t && !noMeter ? mwh(gridKwh) : '—')} unit="MWh" />
+              value={isNext ? (hasProjDemand && bt ? mwh(gridKwh) : '—') : fromBill || (t && !noMeter) ? mwh(gridKwh) : '—'} unit={unit} />
             <StatTile series="iex" label="Excess IEX" icon="bell" date="Settled beyond consumption"
-              value={isNext ? (hasProjDemand && bt ? mwh(excessIexKwh) : '—') : (t && !noMeter ? mwh(excessIexKwh) : '—')} unit="MWh"
+              value={isNext ? (hasProjDemand && bt ? mwh(excessIexKwh) : '—') : fromBill || (t && !noMeter) ? mwh(excessIexKwh) : '—'} unit={unit}
               foot={isNext
-                ? (hasProjDemand && bt && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined)
-                : (excessIexRs != null && excessIexKwh > EPS ? rupees(excessIexRs) : t && !noMeter && excessSolarKwh > EPS ? `Excess solar ${mwh(excessSolarKwh)} MWh` : undefined)}
+                ? (hasProjDemand && bt && excessSolarKwh > EPS ? excessSolarNote(excessSolarKwh) : overCapNote)
+                : (excessIexRs != null && excessIexKwh > EPS ? rupees(excessIexRs) : (fromBill || (t && !noMeter)) && excessSolarKwh > EPS ? excessSolarNote(excessSolarKwh) : overCapNote)}
               footChip={isNext ? (bt ? <Chip tone="warning">Projected</Chip> : undefined) : (now?.days.partial ? <Chip tone="warning">Provisional</Chip> : undefined)} />
           </div>
         ) : null}
