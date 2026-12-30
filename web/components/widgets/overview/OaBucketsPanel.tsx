@@ -156,7 +156,7 @@ export function OaBucketsPanel({ plantId, current, today, initial, sources, sett
               oaLabel={monthLabel(shown.oaMonth)} monthText={isStart ? `Start of ${monthLabel(current)}` : isMonth ? monthLabel(next) : dayLabel(day!)} back={back}
               bankFrom={shown.banking?.fromMonth ? monthLabel(shown.banking.fromMonth) : null}
               bankTo={shown.banking?.outKnown && sources?.solar !== false ? monthLabel(addMonths(shown.consumptionMonth, 1)) : null}
-              timeline={<OaDaySlider points={points} index={index} onIndex={onSlider} />} />
+              timeline={<OaDaySlider points={points} index={index} onIndex={onSlider} />} hideLapsed />
             : <p className="eg-muted">{loading ? 'Loading…' : error ?? 'Nothing to show yet.'}</p>}
           {shown && shown.buckets.length && sources?.solar !== false
             ? <OaBankingStrip banking={shown.banking} month={shown.consumptionMonth} partial={shown.days.partial}
