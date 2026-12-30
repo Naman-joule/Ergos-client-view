@@ -104,6 +104,35 @@ export function oaCostsIn(sv: {
 }
 
 /**
+ * Several plants' realised costs added up, for the buckets of the plants they're summed over. Null unless every one of
+ * them has its costs (and there is at least one): a rate from some plants' figures would understate the group's.
+ * IEX and solar add up; each period's grid cost adds up under its label (null if any plant's is); each block's IEX cost adds up.
+ */
+export function sumOaCosts(list: (OaCostsIn | null | undefined)[]): OaCostsIn | null {
+  if (!list.length || list.some((c) => !c)) return null;
+  const cs = list as OaCostsIn[];
+  const periods = new Map<string, { label: string; baseKwh: number; gridRs: number | null }>();
+  for (const c of cs) {
+    for (const p of c.periods) {
+      const s = periods.get(p.label);
+      if (!s) { periods.set(p.label, { ...p }); continue; }
+      s.baseKwh += p.baseKwh;
+      s.gridRs = s.gridRs == null || p.gridRs == null ? null : s.gridRs + p.gridRs;
+    }
+  }
+  let iexByBlock: number[] | null = null;
+  if (cs.every((c) => c.iexByBlock?.length)) {
+    const n = Math.max(...cs.map((c) => c.iexByBlock!.length));
+    iexByBlock = Array.from({ length: n }, (_, b) => cs.reduce((a, c) => a + (c.iexByBlock![b] ?? 0), 0));
+  }
+  return {
+    iexRs: cs.reduce((a, c) => a + c.iexRs, 0), iexKwh: cs.reduce((a, c) => a + c.iexKwh, 0),
+    solarRs: cs.reduce((a, c) => a + c.solarRs, 0), solarKwh: cs.reduce((a, c) => a + c.solarKwh, 0),
+    periods: [...periods.values()], iexByBlock,
+  };
+}
+
+/**
  * The IEX cost of the periods a window holds: the month's IEX cost (CSS included) shared over the windows in
  * proportion to the landed cost of their 15-minute blocks. Null without the block figures.
  */

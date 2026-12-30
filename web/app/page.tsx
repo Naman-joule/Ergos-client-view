@@ -6,8 +6,8 @@ import { rememberedMonth, rememberedScope } from '@/lib/remembered';
 import { loadScope, resolveSelection } from '@/lib/queries/scope';
 import { syncLagMinutes } from '@/lib/queries/sync';
 import { lastReading } from '@/lib/queries/plant-load';
-import { latestEnergyAccountMonth, loadEnergyAccount } from '@/lib/queries/upsldc';
-import { loadRealised as loadRealisedInputs } from '@/lib/queries/settlement';
+import { latestEnergyAccountMonth } from '@/lib/queries/upsldc';
+import { loadSavedBill } from '@/lib/queries/plant-costs';
 import { loadBillMonth } from '@/lib/queries/savings';
 import {
   loadOaBuckets, loadSettlement, plantOaSources, type OaBucketsData,
@@ -16,8 +16,7 @@ import { OaBucketsPanel } from '@/components/widgets/overview/OaBucketsPanel';
 import { GroupOverview } from '@/components/widgets/overview/GroupOverview';
 import { oaCostsIn } from '@/lib/oa-buckets';
 import { iexLandedByBlock } from '@/lib/queries/exchange';
-import { billSavings } from '@/lib/realised-bill';
-import { addMonths, billFor, billOfTrade, monthLabel } from '@/lib/bill-month';
+import { addMonths, billFor, monthLabel } from '@/lib/bill-month';
 import { isYm, monthChoices } from '@/lib/month-period';
 import { currentBlock, istToday } from '@/lib/time';
 import { inr, rupeeParts, rupees } from '@/lib/format';
@@ -113,23 +112,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         };
       }
     } else if (canSavings) {
-      const targetOa = addMonths(selectedMonth, -1);
-      const [ty, tm] = targetOa.split('-').map(Number) as [number, number];
-      const targetAccount = await loadEnergyAccount(q, plantId, ty, tm);
-      if (targetAccount.length) {
-        const inputs = await loadRealisedInputs(q, plantId, targetOa, selectedMonth);
-        saved = { bill: selectedMonth, oa: targetOa, sv: billSavings(targetAccount, inputs) };
-      } else if (isCurrent && latestAccount) {
-        const bill = billOfTrade(`${latestAccount}-01`);
-        if (bill <= current) {
-          const [y, m] = latestAccount.split('-').map(Number) as [number, number];
-          const account = await loadEnergyAccount(q, plantId, y, m);
-          if (account.length) {
-            const inputs = await loadRealisedInputs(q, plantId, latestAccount, bill);
-            saved = { bill, oa: latestAccount, sv: billSavings(account, inputs) };
-          }
-        }
-      }
+      saved = await loadSavedBill(q, plantId, selectedMonth, today, latestAccount);
     }
     // the saved month's IEX landed cost per block: shares its IEX cost out over the buckets' windows
     const iexByBlock = saved ? await iexLandedByBlock(q, plantId, saved.oa, today) : null;
@@ -157,7 +140,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             month: m, label: monthLabel(m), href: href('/', { client: gsel.client.client_id, plant: 'all', month: m }),
           }))} />} />
         {/* not streamed: harmony.js would shape a streamed folder before React hydrates it */}
-        <GroupOverview userId={user.id} clientId={gsel.client.client_id} plants={gsel.plants} month={selectedMonth} today={today} />
+        <GroupOverview userId={user.id} clientId={gsel.client.client_id} plants={gsel.plants} month={selectedMonth} today={today} canSavings={canSavings} />
       </Shell>
     );
   }

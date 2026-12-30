@@ -7,7 +7,8 @@ import { addMonths, monthLabel } from '@/lib/bill-month';
 import { inr } from '@/lib/format';
 import { anchorKey, groupSummary } from '@/lib/group-overview';
 import { meterFault } from '@/lib/meter-faults';
-import { loadGroupSeries } from '@/lib/queries/group';
+import type { OaCostsIn } from '@/lib/oa-buckets';
+import { loadGroupCosts, loadGroupSeries } from '@/lib/queries/group';
 import type { PlantRow } from '@/lib/queries/scope';
 import { GroupBucketsPanel } from './GroupBucketsPanel';
 
@@ -22,13 +23,20 @@ const EPS = 0.5;
  * how it was met; the tiles and the bucket card are the plant Overview's, summed plant by plant and window by window;
  * the table lists each plant, linking to its own Overview.
  */
-export async function GroupOverview({ userId, clientId, plants, month, today }: {
+export async function GroupOverview({ userId, clientId, plants, month, today, canSavings }: {
   userId: number; clientId: number; plants: PlantRow[]; month: string; today: string;
+  /** may see the realised savings: the buckets are priced with each plant's figures for the bill month */
+  canSavings: boolean;
 }) {
   const current = today.slice(0, 7);
   const isCurrent = month === current;
   const isNext = month > current;
-  const series = await loadGroupSeries(userId, plants.map((p) => p.plant_id), isCurrent ? undefined : month);
+  const plantIds = plants.map((p) => p.plant_id);
+  // a month not yet billed has no realised figures to price with (as the plant Overview)
+  const [series, plantCosts] = await Promise.all([
+    loadGroupSeries(userId, plantIds, isCurrent ? undefined : month),
+    canSavings && !isNext ? loadGroupCosts(userId, plantIds, month, today) : Promise.resolve(plantIds.map((): OaCostsIn | null => null)),
+  ]);
   const key = anchorKey(month, today);
   const day = key.slice(4);
   const sum = groupSummary(plants.map((p, i) => ({ id: p.plant_id, name: p.name, series: series[i] ?? null })), key);
@@ -37,8 +45,6 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
   const billLabel = monthLabel(month);
   const oaMonth = addMonths(month, -1);
   const hasDemand = t.demandKwh > EPS;
-  // a plant whose meter has under 80% of the days: its consumption (and so the group's) is short
-  const shortMeter = isNext ? [] : sum.rows.filter((r) => r.days > 0 && r.withData < r.days * 0.8);
   const noOa = sum.rows.filter((r) => !r.hasOa);
   // plants whose meter reads wrong: their finished month comes from the read bill (lib/meter-faults.ts)
   const billRows = sum.rows.filter((r) => r.source === 'bill');
@@ -92,20 +98,15 @@ export async function GroupOverview({ userId, clientId, plants, month, today }: 
             value={hasDemand ? mwh(t.gridKwh) : '—'} unit="MWh"
             foot={peak && peak.gridKwh > EPS ? `${mwh(peak.gridKwh)} MWh in the peak window` : undefined} />
           <StatTile series="iex" label="Excess OA" icon="bell" date="Unused, plant by plant"
-            value={hasDemand ? mwh(t.leftKwh) : '—'} unit="MWh"
-            foot={t.leftKwh > EPS ? `IEX ${mwh(t.iexLeftKwh)} · solar ${mwh(t.solarLeftKwh)}${t.bankOutKwh > EPS ? ` → banked ${mwh(t.bankOutKwh)}` : ''}`
-              : undefined}
-            footChip={shortMeter.length
-              ? <Chip tone="warning" title={shortMeter.map((r) => `${r.name}: ${r.withData} of ${r.days} days metered`).join('; ')}>
-                  {shortMeter.length === 1 ? 'Short meter' : `${shortMeter.length} short meters`}</Chip>
-              : g?.days.partial ? <Chip tone="warning">{isNext ? 'Projected' : 'Provisional'}</Chip> : undefined} />
+            value="—" unit="MWh"
+            footChip={g?.days.partial ? <Chip tone="warning">{isNext ? 'Projected' : 'Provisional'}</Chip> : undefined} />
         </div>
       </div>
 
       <div className="ecv-ov-row ecv-ov-row--stack">
-        <GroupBucketsPanel key={`group:${clientId}:${month}`} plantIds={plants.map((p) => p.plant_id)}
+        <GroupBucketsPanel key={`group:${clientId}:${month}`} plantIds={plantIds}
           plantNames={plants.map((p) => p.name)} current={month} today={today}
-          initial={g} plantCount={plants.length} />
+          initial={g} plantCount={plants.length} plantCosts={plantCosts} />
       </div>
 
       {billRows.length || noOa.length ? (
