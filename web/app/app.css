@@ -6242,3 +6242,92 @@ a.ecv-bill-rows__row:hover {
 .ecv-all-bar__rail { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .ecv-all-bar__rail > span { display: block; height: 100%; width: var(--w, 0%); border-radius: 3px; background: var(--accent); }
 .ecv-all-total { color: var(--accent); font-weight: 600; }
+
+/* the Overview's savings folder when open access cost more than the grid: the same folder in the negative red */
+.ecv-month-card--loss .eg-folder {
+  --folder-hi: #C95443;
+  --folder: #B8392A;     /* --negative */
+  --folder-deep: #8E2A1E;
+  --on-folder-muted: #FBE4DF;   /* --negative-soft */
+}
+.ecv-arrow-down { display: inline-flex; transform: rotate(180deg); }
+/* the Overview's savings card, green or red: its text is bold */
+.ecv-month-card--savings .eg-folder__front,
+.ecv-month-card--savings .eg-folder__title,
+.ecv-month-card--savings .eg-folder__sub,
+.ecv-month-card--savings .ecv-big,
+.ecv-month-card--savings .ecv-big span,
+.ecv-month-card--savings .eg-chip,
+.ecv-month-card--savings .eg-btn,
+.ecv-month-card--savings .eg-track__labels,
+.ecv-month-card--savings .eg-track__labels small,
+.ecv-month-card--savings .eg-sheet,
+.ecv-all-hero > .eg-folder .eg-folder__front,
+.ecv-all-hero > .eg-folder .eg-folder__title,
+.ecv-all-hero > .eg-folder .eg-folder__sub,
+.ecv-all-hero > .eg-folder .ecv-big,
+.ecv-all-hero > .eg-folder .ecv-big span,
+.ecv-all-hero > .eg-folder .eg-chip,
+.ecv-all-hero > .eg-folder .eg-track__labels,
+.ecv-all-hero > .eg-folder .eg-track__labels small,
+.ecv-all-hero > .eg-folder .eg-sheet { font-weight: 700; }
+
+/* Folder sheets (components/ui/Folder.tsx): with two or more, each can be clicked to rise in front of the folder,
+   fully readable; the copy in the lifted layer sits above the folder's front, the original keeps its slot */
+.eg-sheet.is-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  transition: translate 160ms ease, opacity 160ms ease;
+}
+.eg-sheet.is-clickable:hover { translate: 0 -3px; opacity: 1; }
+.eg-sheet.is-clickable:focus-visible { outline: 2px solid var(--on-folder); outline-offset: 2px; }
+.eg-sheet.is-raised { visibility: hidden; }
+.eg-folder__sheets.is-lifted { z-index: 3; }
+.eg-folder__sheets.is-lifted .eg-sheet {
+  top: 0;
+  height: auto;
+  min-height: 156px;
+  overflow: visible;
+  transform: none;
+  translate: 0 -6px;
+  scale: 1.06;
+  opacity: 1;
+  background: color-mix(in srgb, var(--folder-deep) 88%, white);
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 22px 44px -14px rgba(0, 20, 10, 0.6);
+  animation: eg-sheet-rise 180ms ease-out;
+}
+@keyframes eg-sheet-rise {
+  from { translate: 0 10px; scale: 1; opacity: 0.6; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eg-sheet.is-clickable { transition: none; }
+  .eg-folder__sheets.is-lifted .eg-sheet { animation: none; }
+}
+
+/* All plants "Savings by plant": a plant's row opens onto its own open access table by ToD slot
+   (components/widgets/billing/PlantAccordionRows.tsx). The panel keeps to the card's visible width while the plants
+   table scrolls sideways; its own wide table scrolls inside it. */
+.ecv-table-wrap:has(> .ecv-all-plants) { container-type: inline-size; }
+.ecv-all-row { cursor: pointer; }
+.ecv-all-row:hover > * { background: color-mix(in srgb, var(--harmony, #2B7445) 5%, transparent); }
+.ecv-all-row.is-open > * { background: color-mix(in srgb, var(--harmony, #2B7445) 8%, transparent); }
+.ecv-all-row__toggle {
+  all: unset;
+  display: inline-flex; align-items: center; gap: 6px;
+  cursor: pointer; font-weight: 600;
+}
+.ecv-all-row__toggle:focus-visible { outline: 2px solid var(--harmony, #2B7445); outline-offset: 3px; border-radius: 6px; }
+.ecv-all-row__chev { display: inline-flex; transition: transform 160ms ease; color: var(--ink-muted); }
+.ecv-all-row.is-open .ecv-all-row__chev { transform: rotate(90deg); }
+.ecv-all-detail > td { padding: 0 !important; white-space: normal; }
+.ecv-all-detail__panel {
+  position: sticky; left: 0;
+  width: 100cqw; box-sizing: border-box;
+  padding: 14px 16px 18px;
+  background: color-mix(in srgb, var(--harmony, #2B7445) 4%, var(--surface, #fff));
+  border-top: 1px solid var(--line);
+}
+.ecv-all-detail__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 10px; }
+.ecv-all-detail__head h4 { margin: 0; font-size: 15px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .ecv-all-row__chev { transition: none; } }
