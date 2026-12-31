@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
  * backdrop filter or transform would be placed against that card instead of the screen; React still treats it as
  * inside the ⓘ for hover and focus.
  */
-export function InfoTip({ label, tone, children }: { label: string; tone?: 'accent' | 'folder'; children: ReactNode }) {
+export function InfoTip({ label, tone, text, children }: { label: string; tone?: 'accent' | 'folder' | 'alert'; text?: string; children: ReactNode }) {
   const id = useId();
   const wrap = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLSpanElement>(null);
@@ -69,7 +69,7 @@ export function InfoTip({ label, tone, children }: { label: string; tone?: 'acce
       onFocus={show} onBlur={(e) => { const t = e.relatedTarget as Node | null; if (!wrap.current?.contains(t) && !tip.current?.contains(t)) setOpen(false); }}>
       <button type="button" className="ecv-info__btn" aria-label={label} aria-expanded={open} aria-describedby={open ? id : undefined}
         onClick={() => setOpen(true)}>
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 11v7M12 6.5v.5" /></svg>
+        {text ?? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 11v7M12 6.5v.5" /></svg>}
       </button>
       {open ? createPortal(
         <span ref={tip} id={id} role="tooltip" className={'ecv-info__tip' + (pos?.above ? ' is-above' : '')}
