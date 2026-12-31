@@ -6212,8 +6212,9 @@ a.ecv-bill-rows__row:hover {
 .ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
 
 /* the month-end OA warning's disclaimer icon: a red glowing ⓘ in the top-right corner of the green savings card (UnusedOaNotice.tsx) */
-.eg-folder__head:has(> .ecv-oa-disclaimer-slot) { position: relative; width: 100%; }
-.ecv-oa-disclaimer-slot { position: absolute; top: 4px; right: 4px; }
+/* the slot sits in the folder's front panel (the full-width green face), in its top-right corner */
+.eg-folder__front:has(.ecv-oa-disclaimer-slot) { position: relative; }
+.ecv-oa-disclaimer-slot { position: absolute; top: 16px; right: 20px; }
 .ecv-info--alert .ecv-info__btn {
   background: var(--negative); border-color: var(--negative); color: #fff;
   animation: ecv-disclaimer-glow 1.8s ease-out infinite;
