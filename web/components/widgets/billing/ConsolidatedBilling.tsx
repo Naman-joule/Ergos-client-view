@@ -13,6 +13,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Track } from '@/components/ui/Track';
 import { Notice } from '@/components/ui/Empty';
 import { OaTable, type ConsolidatedOa } from './CalculatedBill';
+import { PlantAccordionRows } from './PlantAccordionRows';
 
 const list = (names: string[]) => names.join(', ');
 const pct = (part: number, whole: number) => `${((part / whole) * 100).toFixed(1)}%`;
@@ -25,10 +26,14 @@ function sources(p: PlantFigures): ('solar' | 'iex')[] {
   return [...((p.solarCostRs ?? 0) > 0 ? ['solar' as const] : []), ...((p.iexTotalRs ?? 0) > 0 ? ['iex' as const] : [])];
 }
 
-export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: {
+export function ConsolidatedBilling({ data, oa, oaByPlant, plantHref, plantCount, bill, tradeMonth }: {
   data: Consolidated;
   /** the open access table, the plants added up by ToD slot (null when no plant has an OA bill) */
   oa: ConsolidatedOa | null;
+  /** each plant's own open access table (null without a bill or estimate), shown when its row is opened */
+  oaByPlant: Record<number, ConsolidatedOa | null>;
+  /** each plant's own Savings & bill page for the same bill */
+  plantHref: Record<number, string>;
   plantCount: number;
   /** 'Oct 2026' style labels */
   bill: string; tradeMonth: string;
@@ -122,7 +127,7 @@ export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: 
           </div></div>
         </div>
 
-        <Card title="Savings by plant" sub="Most savings first · rate: the share of the grid cost each plant kept">
+        <Card title="Savings by plant" sub="Most savings first · rate: the share of the grid cost each plant kept · click a plant for its ToD slots">
           <div className="ecv-table-wrap">
             <table className="ecv-table ecv-all-plants">
               <thead>
@@ -138,34 +143,44 @@ export function ConsolidatedBilling({ data, oa, plantCount, bill, tradeMonth }: 
                   <th scope="col" className="num">Net payable <small className="ecv-sub">₹</small></th>
                 </tr>
               </thead>
-              <tbody>
-                {data.plants.map((p) => {
-                  const oaCost = p.solarCostRs == null && p.iexTotalRs == null ? null : (p.solarCostRs ?? 0) + (p.iexTotalRs ?? 0);
-                  const src = sources(p);
-                  return (
-                    <tr key={p.plantId}>
-                      <th scope="row" title={p.plantName}>{nameOf.get(p.plantId)}</th>
-                      <td>{src.length
-                        ? <Chip>{src.map((k) => <span key={k} className={`ecv-all-dot ecv-all-dot--${k}`} />)}{src.map((k) => (k === 'solar' ? 'Solar' : 'IEX')).join(' + ')}</Chip>
-                        : <span className="ecv-muted">—</span>}</td>
-                      <td>
-                        {p.savingsRs == null ? <span className="ecv-muted">No savings yet</span> : (
-                          <span className="ecv-all-bar">
-                            <span className="ecv-all-bar__value">{inr(p.savingsRs, 0)}</span>
-                            <span className="ecv-all-bar__rail"><span style={{ '--w': `${topSavings > 0 ? Math.max(0, (p.savingsRs / topSavings) * 100) : 0}%` } as CSSProperties} /></span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="num">{p.savingsRs != null && p.finalGridCostRs ? pct(p.savingsRs, p.finalGridCostRs) : '—'}</td>
-                      <td className="num">{orDash(p.finalGridCostRs, (n) => inr(n, 0))}</td>
-                      <td className="num">{orDash(oaCost, (n) => inr(n, 0))}</td>
-                      <td className="num">{orDash(p.consumptionKvah, (n) => inr(n, 0))}</td>
-                      <td className="num">{orDash(p.billableKvah, (n) => inr(n, 0))}</td>
-                      <td className="num">{orDash(p.netPayableRs, (n) => inr(n, 0))}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+              <PlantAccordionRows cols={9} rows={data.plants.map((p) => {
+                const oaCost = p.solarCostRs == null && p.iexTotalRs == null ? null : (p.solarCostRs ?? 0) + (p.iexTotalRs ?? 0);
+                const src = sources(p);
+                const name = nameOf.get(p.plantId) ?? p.plantName;
+                const own = oaByPlant[p.plantId] ?? null;
+                return {
+                  key: p.plantId, label: name, title: p.plantName,
+                  cells: <>
+                    <td>{src.length
+                      ? <Chip>{src.map((k) => <span key={k} className={`ecv-all-dot ecv-all-dot--${k}`} />)}{src.map((k) => (k === 'solar' ? 'Solar' : 'IEX')).join(' + ')}</Chip>
+                      : <span className="ecv-muted">—</span>}</td>
+                    <td>
+                      {p.savingsRs == null ? <span className="ecv-muted">No savings yet</span> : (
+                        <span className="ecv-all-bar">
+                          <span className="ecv-all-bar__value">{inr(p.savingsRs, 0)}</span>
+                          <span className="ecv-all-bar__rail"><span style={{ '--w': `${topSavings > 0 ? Math.max(0, (p.savingsRs / topSavings) * 100) : 0}%` } as CSSProperties} /></span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="num">{p.savingsRs != null && p.finalGridCostRs ? pct(p.savingsRs, p.finalGridCostRs) : '—'}</td>
+                    <td className="num">{orDash(p.finalGridCostRs, (n) => inr(n, 0))}</td>
+                    <td className="num">{orDash(oaCost, (n) => inr(n, 0))}</td>
+                    <td className="num">{orDash(p.consumptionKvah, (n) => inr(n, 0))}</td>
+                    <td className="num">{orDash(p.billableKvah, (n) => inr(n, 0))}</td>
+                    <td className="num">{orDash(p.netPayableRs, (n) => inr(n, 0))}</td>
+                  </>,
+                  detail: <>
+                    <div className="ecv-all-detail__head">
+                      <h4>Open access savings, {name} by ToD slot</h4>
+                      {plantHref[p.plantId]
+                        ? <a className="eg-btn eg-btn--sm" href={plantHref[p.plantId]}>Open {name}’s Savings &amp; bill<Icon name="arrow-right" size={14} /></a> : null}
+                    </div>
+                    {own
+                      ? <OaTable slots={own.slots} rows={own.rows} totals={own.totals} stuLabel={own.stuLabel} lossLabel={own.lossLabel} />
+                      : <p className="ecv-muted">No DISCOM bill or estimate for {bill} yet, so there is no open access table for {name}.</p>}
+                  </>,
+                };
+              })} />
               <tfoot>
                 <tr>
                   <th scope="row">All {plantCount}</th>

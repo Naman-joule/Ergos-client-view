@@ -212,7 +212,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
       <div className="ecv-ov-top">
         {canSavings ? (
-          <div className="ecv-month-card">
+          <div className={folderSavings != null && folderSavings < 0 ? 'ecv-month-card ecv-month-card--savings ecv-month-card--loss' : 'ecv-month-card ecv-month-card--savings'}>
           <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">{isNext ? 'Projected savings' : 'Realised savings'}</h2>
@@ -223,7 +223,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                 <div className="eg-overline ecv-on-folder-muted">{isNext ? 'Projected against the DISCOM bill' : 'Saved against the DISCOM bill'}</div>
                 {money ? <div className="ecv-big ecv-big--money">{money.whole}<span>{money.paise}</span></div> : <div className="ecv-big">—</div>}
                 <div className="ecv-ov-hero__row">
-                  {below != null ? <Chip lg><Icon name="arrow-up" size={14} />{Math.abs(below).toFixed(1)}% {below >= 0 ? 'below' : 'above'} the grid cost</Chip> : null}
+                  {below != null ? <Chip lg>{below >= 0 ? <Icon name="arrow-up" size={14} /> : <span className="ecv-arrow-down"><Icon name="arrow-up" size={14} /></span>}{Math.abs(below).toFixed(1)}% {below >= 0 ? 'below' : 'above'} the grid cost</Chip> : null}
                   <Link className="eg-btn eg-btn--sm ecv-ov-hero__link" href={isNext ? href('/savings-bill', { ...base, view: 'projected' }) : savingsHref(saved!.bill)}>How it adds up<Icon name="arrow-right" size={14} /></Link>
                 </div>
                 {gridCostRs ? (

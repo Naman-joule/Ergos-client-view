@@ -34,7 +34,7 @@ import { BillHighlightProvider } from '@/components/widgets/billing/BillHighligh
 import { BillSummary } from '@/components/widgets/billing/BillSummary';
 import { SbTabs, type SbTab } from '@/components/widgets/billing/SbTabs';
 import { ConsolidatedBilling } from '@/components/widgets/billing/ConsolidatedBilling';
-import { consolidatedOa } from '@/components/widgets/billing/CalculatedBill';
+import { consolidatedOa, type ConsolidatedOa } from '@/components/widgets/billing/CalculatedBill';
 import { consolidate } from '@/lib/consolidated-billing';
 import { loadPlantMonths } from '@/lib/queries/consolidated';
 import { billSavings } from '@/lib/realised-bill';
@@ -148,6 +148,9 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
   const { sel, loaded, bm, savings, discom, billFiles, billPages, projected } = view;
   const consolidated = sel.all && view.consolidated ? consolidate(view.consolidated, billSavings) : null;
   const oa = sel.all && view.consolidated ? consolidatedOa(view.consolidated.flatMap((p) => (p.discom ? [p.discom] : []))) : null;
+  // each plant's own table, from the same function the combined one adds them up with: they always agree
+  const oaByPlant: Record<number, ConsolidatedOa | null> = Object.fromEntries(
+    (sel.all && view.consolidated ? view.consolidated : []).map((p) => [p.plantId, p.discom ? consolidatedOa([p.discom]) : null]));
   const bill = monthLabel(bm.bill);
   const tradeMonth = monthLabel(addMonths(bm.bill, -1));
   const base = { client: sel.client.client_id, plant: sel.all ? 'all' : sel.plant.plant_id };
@@ -260,7 +263,8 @@ export default async function SavingsBillPage({ searchParams }: { searchParams: 
           : undefined} />
 
       {sel.all ? (
-        consolidated ? <ConsolidatedBilling data={consolidated} oa={oa} plantCount={sel.plants.length} bill={bill} tradeMonth={tradeMonth} /> : null
+        consolidated ? <ConsolidatedBilling data={consolidated} oa={oa} oaByPlant={oaByPlant} plantCount={sel.plants.length} bill={bill} tradeMonth={tradeMonth}
+          plantHref={Object.fromEntries(sel.plants.map((p) => [p.plant_id, href(PAGE, { client: sel.client.client_id, plant: p.plant_id, ...keep })]))} /> : null
       ) : projected ? (
         canSavings && savings?.kind === 'projected' ? (
           <section aria-label="Savings" className="ecv-sb-section">
