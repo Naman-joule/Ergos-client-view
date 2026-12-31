@@ -214,10 +214,10 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       <div className="ecv-ov-top">
         {canSavings ? (
           <div className={folderSavings != null && folderSavings < 0 ? 'ecv-month-card ecv-month-card--savings ecv-month-card--loss' : 'ecv-month-card ecv-month-card--savings'}>
-          <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}>
+          <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}
+            corner={<div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">{isNext ? 'Projected savings' : 'Realised savings'}</h2>
-              <div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />
               <p className="eg-folder__sub">{isNext ? `${sel.plant.name} · ${billLabel} bill` : saved ? `${sel.plant.name} · ${monthLabel(saved.bill)} bill` : sel.plant.name}</p>
             </div>
             {hasFolderData ? (

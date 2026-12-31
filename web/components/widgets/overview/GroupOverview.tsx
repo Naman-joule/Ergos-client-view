@@ -65,10 +65,10 @@ export async function GroupOverview({ userId, clientId, plants, month, today, ca
           <Folder sheets={<>
             <Sheet kicker="Plants">{sum.rows.filter((r) => r.demandKwh > EPS).length} of {plants.length}<b>{isNext ? 'Projected' : 'Metered'}</b></Sheet>
             {peak && peak.demandKwh > EPS ? <Sheet kicker={`Peak ${peak.label}`}>From the grid<b>{pct(peak.gridKwh, peak.demandKwh)}</b></Sheet> : null}
-          </>}>
+          </>}
+            corner={<div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">Group consumption</h2>
-              <div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />
               <p className="eg-folder__sub">All {plants.length} plants · {billLabel} bill</p>
             </div>
             {hasDemand ? (

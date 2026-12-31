@@ -25,7 +25,7 @@ function sheetList(sheets: ReactNode): ReactElement<SheetProps>[] {
   return Children.toArray(inner).filter((c): c is ReactElement<SheetProps> => isValidElement(c));
 }
 
-export function Folder({ sheets, children }: { sheets?: ReactNode; children: ReactNode }) {
+export function Folder({ sheets, corner, children }: { sheets?: ReactNode; /** drawn over the card's top-right corner, outside the clipped front */ corner?: ReactNode; children: ReactNode }) {
   const [shape, setShape] = useState<{ d: string; w: number; h: number } | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
   // with two or more sheets each can be clicked: it rises in front of the folder, fully readable, until clicked again,
@@ -98,6 +98,7 @@ export function Folder({ sheets, children }: { sheets?: ReactNode; children: Rea
           ) : null}
         </>
       ) : sheets ? <div className="eg-folder__sheets" aria-hidden="true">{sheets}</div> : null}
+      {corner}
       <div className="eg-folder__front" ref={front}>
         <svg className="eg-folder__edge" aria-hidden="true" viewBox={shape ? `0 0 ${shape.w} ${shape.h}` : undefined}
           width={shape?.w} height={shape?.h}>

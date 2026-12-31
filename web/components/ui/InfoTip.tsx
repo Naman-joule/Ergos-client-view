@@ -69,7 +69,13 @@ export function InfoTip({ label, tone, clickOnly, children }: { label: string; t
       onFocus={clickOnly ? undefined : show} onBlur={(e) => { const t = e.relatedTarget as Node | null; if (!wrap.current?.contains(t) && !tip.current?.contains(t)) setOpen(false); }}>
       <button type="button" className="ecv-info__btn" aria-label={label} aria-expanded={open} aria-describedby={open ? id : undefined}
         onClick={() => (clickOnly ? setOpen((o) => !o) : setOpen(true))}>
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 11v7M12 6.5v.5" /></svg>
+        {tone === 'alert'
+          ? <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+              <path d="M12 2.6 22.4 20.6H1.6Z" fill="#facc15" stroke="#111" strokeWidth="1.8" strokeLinejoin="round" />
+              <rect x="10.8" y="8" width="2.4" height="7.4" rx="1.2" fill="#111" />
+              <circle cx="12" cy="18.1" r="1.45" fill="#111" />
+            </svg>
+          : <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 11v7M12 6.5v.5" /></svg>}
       </button>
       {open ? createPortal(
         <span ref={tip} id={id} role="tooltip" className={'ecv-info__tip' + (pos?.above ? ' is-above' : '')}

@@ -6212,17 +6212,20 @@ a.ecv-bill-rows__row:hover {
 .ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
 
 /* the month-end OA warning's disclaimer icon: a red glowing ⓘ in the top-right corner of the green savings card (UnusedOaNotice.tsx) */
-/* the slot sits in the folder's front panel (the full-width green face), in its top-right corner */
-.eg-folder__front:has(.ecv-oa-disclaimer-slot) { position: relative; }
-.ecv-oa-disclaimer-slot { position: absolute; top: 16px; right: 20px; }
+/* the slot is drawn over the green card's top-right corner (the dark back, above the front panel) */
+.eg-folder:has(> .ecv-oa-disclaimer-slot) { position: relative; }
+.ecv-oa-disclaimer-slot { position: absolute; top: 15px; right: 48px; z-index: 3; }
+/* the warning triangle: no button around it, just the sign, with a yellow glow that pulses */
 .ecv-info--alert .ecv-info__btn {
-  background: var(--negative); border-color: var(--negative); color: #fff;
-  animation: ecv-disclaimer-glow 1.8s ease-out infinite;
+  width: 50px; height: 50px; padding: 0; border: 0; background: transparent; border-radius: 0;
+  animation: ecv-disclaimer-zoom 1.6s ease-in-out infinite;
+  transform-origin: center;
 }
-@keyframes ecv-disclaimer-glow {
-  0% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0.7); }
-  70% { box-shadow: 0 0 0 8px rgb(220 38 38 / 0); }
-  100% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0); }
+.ecv-info--alert .ecv-info__btn svg { width: 44px; height: 44px; display: block; }
+/* zoom in and out, with the yellow glow growing and fading with it */
+@keyframes ecv-disclaimer-zoom {
+  0%, 100% { transform: scale(0.9); filter: drop-shadow(0 0 2px rgb(250 204 21 / 0.5)); }
+  50% { transform: scale(1.15); filter: drop-shadow(0 0 12px rgb(250 204 21 / 1)); }
 }
 @media (prefers-reduced-motion: reduce) { .ecv-info--alert .ecv-info__btn { animation: none; } }
 
