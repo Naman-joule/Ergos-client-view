@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
  * backdrop filter or transform would be placed against that card instead of the screen; React still treats it as
  * inside the ⓘ for hover and focus.
  */
-export function InfoTip({ label, tone, clickOnly, children }: { label: string; tone?: 'accent' | 'folder'; clickOnly?: boolean; children: ReactNode }) {
+export function InfoTip({ label, tone, clickOnly, children }: { label: string; tone?: 'accent' | 'folder' | 'alert'; clickOnly?: boolean; children: ReactNode }) {
   const id = useId();
   const wrap = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLSpanElement>(null);

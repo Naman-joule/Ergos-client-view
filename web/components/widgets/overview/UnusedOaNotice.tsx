@@ -21,7 +21,7 @@ export function UnusedOaNotice({ alert, nextMonth }: { alert: OaAlert; nextMonth
   if (!slot) return null;
 
   return createPortal(
-    <InfoTip label="Disclaimer" clickOnly>
+    <InfoTip label="Disclaimer" tone="alert" clickOnly>
       <p><strong>{headline(alert)}</strong></p>
       <p>{estimateSentence()}</p>
       {lapse ? <p>{lapse}</p> : null}

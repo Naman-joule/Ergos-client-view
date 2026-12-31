@@ -6211,9 +6211,19 @@ a.ecv-bill-rows__row:hover {
 /* the solar to be banked at a loss: red, so it reads as power at risk */
 .ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
 
-/* the month-end OA warning's disclaimer icon: in the top-right corner of the green savings card (UnusedOaNotice.tsx) */
-.ecv-oa-disclaimer-slot { position: absolute; top: 14px; right: 16px; }
-.eg-folder__head:has(> .ecv-oa-disclaimer-slot) { position: relative; }
+/* the month-end OA warning's disclaimer icon: a red glowing ⓘ in the top-right corner of the green savings card (UnusedOaNotice.tsx) */
+.eg-folder__head:has(> .ecv-oa-disclaimer-slot) { position: relative; width: 100%; }
+.ecv-oa-disclaimer-slot { position: absolute; top: 4px; right: 4px; }
+.ecv-info--alert .ecv-info__btn {
+  background: var(--negative); border-color: var(--negative); color: #fff;
+  animation: ecv-disclaimer-glow 1.8s ease-out infinite;
+}
+@keyframes ecv-disclaimer-glow {
+  0% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0.7); }
+  70% { box-shadow: 0 0 0 8px rgb(220 38 38 / 0); }
+  100% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0); }
+}
+@media (prefers-reduced-motion: reduce) { .ecv-info--alert .ecv-info__btn { animation: none; } }
 
 /* Group Overview: one bucket chart per ToD window set, when plants are on different windows */
 .ecv-group-set + .ecv-group-set { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
