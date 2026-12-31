@@ -8,6 +8,7 @@ import { inr } from '@/lib/format';
 import { anchorKey, groupSummary } from '@/lib/group-overview';
 import { meterFault } from '@/lib/meter-faults';
 import type { OaCostsIn } from '@/lib/oa-buckets';
+import { OA_DISCLAIMER_SLOT } from '@/lib/oa-alert-text';
 import { loadGroupCosts, loadGroupSeries } from '@/lib/queries/group';
 import type { PlantRow } from '@/lib/queries/scope';
 import { GroupBucketsPanel } from './GroupBucketsPanel';
@@ -67,6 +68,7 @@ export async function GroupOverview({ userId, clientId, plants, month, today, ca
           </>}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">Group consumption</h2>
+              <div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />
               <p className="eg-folder__sub">All {plants.length} plants · {billLabel} bill</p>
             </div>
             {hasDemand ? (

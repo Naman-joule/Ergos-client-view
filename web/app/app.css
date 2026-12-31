@@ -6211,20 +6211,9 @@ a.ecv-bill-rows__row:hover {
 /* the solar to be banked at a loss: red, so it reads as power at risk */
 .ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
 
-/* the month-end OA warning: a small red "Disclaimer" button (UnusedOaNotice.tsx); its text shows on hover, focus or click */
-.ecv-oa-disclaimer { margin: var(--space-2) 0; }
-.ecv-info--alert .ecv-info__btn {
-  width: auto; height: auto; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--negative);
-  background: var(--surface); color: var(--negative); font-size: 12px; font-weight: 600; line-height: 1.4;
-  animation: ecv-disclaimer-glow 1.8s ease-out infinite;
-}
-.ecv-info--alert .ecv-info__btn:hover, .ecv-info--alert .ecv-info__btn:focus-visible { background: var(--negative); color: var(--surface); }
-@keyframes ecv-disclaimer-glow {
-  0% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0.55); }
-  70% { box-shadow: 0 0 0 7px rgb(220 38 38 / 0); }
-  100% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0); }
-}
-@media (prefers-reduced-motion: reduce) { .ecv-info--alert .ecv-info__btn { animation: none; } }
+/* the month-end OA warning's disclaimer icon: in the top-right corner of the green savings card (UnusedOaNotice.tsx) */
+.ecv-oa-disclaimer-slot { position: absolute; top: 14px; right: 16px; }
+.eg-folder__head:has(> .ecv-oa-disclaimer-slot) { position: relative; }
 
 /* Group Overview: one bucket chart per ToD window set, when plants are on different windows */
 .ecv-group-set + .ecv-group-set { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }

@@ -52,3 +52,6 @@ export function windowLine(w: { perDayKwh: number; iexKwh: number; bankKwh: numb
   ].filter(Boolean));
   return `about ${mwh(w.perDayKwh, 1)} more ${daysPhrase(daysLeft)} · ${left} left`;
 }
+
+/** The id of the slot in the green savings card's top-right corner (app/page.tsx, GroupOverview.tsx) that the disclaimer icon goes in. */
+export const OA_DISCLAIMER_SLOT = 'oa-disclaimer-slot';

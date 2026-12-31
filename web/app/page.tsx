@@ -31,6 +31,7 @@ import { MonthChain, billChainSteps } from '@/components/widgets/savings/MonthCh
 import { Icon } from '@/components/ui/Icon';
 import { StatTile } from '@/components/ui/StatTile';
 import { meterFault } from '@/lib/meter-faults';
+import { OA_DISCLAIMER_SLOT } from '@/lib/oa-alert-text';
 import { Track } from '@/components/ui/Track';
 
 export const dynamic = 'force-dynamic';
@@ -216,6 +217,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           <Folder sheets={folderSettled != null ? <Sheet kicker={isNext ? 'MWh cleared' : 'MWh settled'}><b>{inr(folderSettled, 2)}</b></Sheet> : undefined}>
             <div className="eg-folder__head">
               <h2 className="eg-folder__title">{isNext ? 'Projected savings' : 'Realised savings'}</h2>
+              <div id={OA_DISCLAIMER_SLOT} className="ecv-oa-disclaimer-slot" />
               <p className="eg-folder__sub">{isNext ? `${sel.plant.name} · ${billLabel} bill` : saved ? `${sel.plant.name} · ${monthLabel(saved.bill)} bill` : sel.plant.name}</p>
             </div>
             {hasFolderData ? (
