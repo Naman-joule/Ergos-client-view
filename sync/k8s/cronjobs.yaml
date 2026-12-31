@@ -244,3 +244,35 @@ spec:
               resources:
                 requests: { cpu: 50m, memory: 128Mi }
                 limits: { memory: 512Mi }
+---
+# The month-end OA warning e-mail (sync/oa_alert_mail.py): once a day at 09:00 IST. The web app returns a warning only
+# from the 15th of the consumption month to its last day, so most runs send nothing. Needs ERGOS_WEB_URL,
+# NL_SERVICE_SECRET, ALERT_SERVICE_USER_ID, ALERT_MAIL_TO and the SMTP_* settings in the same secret.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ergos-view-oa-alert
+spec:
+  schedule: "0 9 * * *"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+          containers:
+            - name: oa-alert
+              image: ergos-view-sync:2   # or your-registry/ergos-view-sync:<tag>
+              imagePullPolicy: IfNotPresent
+              command: ["python", "oa_alert_mail.py"]
+              envFrom: [{ secretRef: { name: ergos-view-sync } }]
+              resources:
+                requests: { cpu: 50m, memory: 96Mi }
+                limits: { memory: 256Mi }

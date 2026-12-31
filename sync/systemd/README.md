@@ -11,6 +11,7 @@ Use this on the ergOS server when it does not run Kubernetes. With Kubernetes, u
 | `ergos-view-bill-reader.timer` | every 5 min | DISCOM bill figures, read by Claude from the uploaded bills (tables electricity_bill_reading, _tod) |
 | `ergos-view-iex-dor.timer` | hourly (:23) | IEX obligation reports (DAM, RTM, GDAM) for the last 3 months, per plant with an IEX portfolio (tables iex_dor_day, iex_dor_block) |
 | `ergos-view-upsldc.timer` | every 6 h (:37) | UPSLDC's monthly ToD open-access transactions per plant, new or revised months only (table upsldc_energy_account) |
+| `ergos-view-oa-alert.timer` | daily at 09:00 | asks the web app for the month-end OA warning and e-mails it to `ALERT_MAIL_TO` (from the 15th of each consumption month to its last day only; sends nothing otherwise) |
 
 ## Install (once, as root, from the repo root)
 
@@ -42,10 +43,10 @@ docker run --rm --network host --env-file /etc/ergos-view-sync/sync.env --entryp
 docker run --rm --network host --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:1 upsldc_energy_account.py --all
 
 # 4. timers
-cp sync/systemd/ergos-view-sync* sync/systemd/ergos-view-ctu-losses* sync/systemd/ergos-view-bill-reader* sync/systemd/ergos-view-upsldc* sync/systemd/ergos-view-iex-dor* /etc/systemd/system/
+cp sync/systemd/ergos-view-sync* sync/systemd/ergos-view-ctu-losses* sync/systemd/ergos-view-bill-reader* sync/systemd/ergos-view-upsldc* sync/systemd/ergos-view-iex-dor* sync/systemd/ergos-view-oa-alert* /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now ergos-view-sync-fast.timer ergos-view-sync-slow.timer ergos-view-sync-freshness.timer \
-  ergos-view-ctu-losses.timer ergos-view-bill-reader.timer ergos-view-upsldc.timer ergos-view-iex-dor.timer
+  ergos-view-ctu-losses.timer ergos-view-bill-reader.timer ergos-view-upsldc.timer ergos-view-iex-dor.timer ergos-view-oa-alert.timer
 ```
 
 ## Check
@@ -57,6 +58,7 @@ journalctl -u ergos-view-ctu-losses -n 30          # last CTU losses run: weeks 
 journalctl -u ergos-view-bill-reader -n 30         # last bill reader run: months read, checks that failed
 journalctl -u ergos-view-iex-dor -n 30             # last IEX run: months and days stored per plant and market
 journalctl -u ergos-view-upsldc -n 30              # last UPSLDC run: months published and loaded per plant
+journalctl -u ergos-view-oa-alert -n 30            # last OA warning run: sent, or why nothing was sent
 systemctl status ergos-view-sync-freshness         # 'failed' means the data is stale
 ```
 

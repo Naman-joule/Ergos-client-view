@@ -6211,6 +6211,18 @@ a.ecv-bill-rows__row:hover {
 /* the solar to be banked at a loss: red, so it reads as power at risk */
 .ecv-ov-alert-bank { color: var(--negative); font-weight: 600; }
 
+/* the month-end OA warning: a pop-up on the Overview (UnusedOaNotice.tsx), with a button to reopen it */
+.ecv-oa-alert-reopen { margin: var(--space-2) 0; }
+.ecv-oa-alert-dialog {
+  width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); color: inherit;
+}
+.ecv-oa-alert-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+.ecv-oa-alert-dialog__body { padding: var(--space-5); display: grid; gap: var(--space-3); overflow: auto; }
+.ecv-oa-alert-dialog__body p { margin: 0; }
+.ecv-oa-alert-dialog__title { margin: 0; font-size: 1.05rem; }
+.ecv-oa-alert-dialog__actions { display: flex; justify-content: flex-end; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); }
+
 /* Group Overview: one bucket chart per ToD window set, when plants are on different windows */
 .ecv-group-set + .ecv-group-set { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
 .ecv-group-set__head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 12px; }

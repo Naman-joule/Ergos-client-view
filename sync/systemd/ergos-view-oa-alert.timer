@@ -1,0 +1,13 @@
+# Once a day at 09:00, server time (as the other timers). Persistent: a run missed while
+# the server was off runs at the next start.
+[Unit]
+Description=ergOS client view: month-end OA warning e-mail, daily
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Unit=ergos-view-oa-alert.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

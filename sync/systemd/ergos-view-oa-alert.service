@@ -1,0 +1,13 @@
+# Month-end OA warning e-mail (sync/oa_alert_mail.py): asks the web app for today's warning and sends it to ALERT_MAIL_TO.
+# The web app returns one only from the 15th of the consumption month to its last day, so most runs send nothing.
+[Unit]
+Description=ergOS client view: send the month-end OA warning e-mail
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker run --rm --name ergos-view-oa-alert --network host \
+  --env-file /etc/ergos-view-sync/sync.env --entrypoint python ergos-view-sync:1 oa_alert_mail.py
+TimeoutStartSec=600
