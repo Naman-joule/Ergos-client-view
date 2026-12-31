@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
 /** The month-end warning is e-mailed from this day of the consumption month to its last day. */
-export const MAIL_FROM_DAY = 15;
+const MAIL_FROM_DAY = 15;
 
 /**
  * POST /api/internal/oa-alert: called by the sync service (sync/oa_alert_mail.py) once a day, never the browser (no
